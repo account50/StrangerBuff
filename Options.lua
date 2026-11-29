@@ -171,6 +171,7 @@ local SET_LABEL = {
   stance = "the stance to be in",
   form = "the form to be in",
   pet = "one pet",
+  tracking = "one tracking at a time",
   food = "one food buff",
   mhpoison = "main hand",
   ohpoison = "off hand",
@@ -200,6 +201,8 @@ local function BuildBuffList()
         tip = "Reminds you on your [Me] row when you have no pet out (not while mounted)."
       elseif fam.kind == "conjure" then
         tip = "Reminds you on your [Me] row when you have none in your bags."
+      elseif fam.kind == "track" then
+        tip = "Reminds you on your [Me] row when no minimap tracking is on, for example after you die. Any tracking counts as done. If you tick several, the first one in this list is the one switched on."
       elseif fam.excl then
         tip = "Part of a set where only one can be active. If you tick several, the first one in this list that you know is used. Having any of them up counts as buffed."
       elseif fam.self then

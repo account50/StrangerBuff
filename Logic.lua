@@ -21,6 +21,7 @@ local state = {
   myBlessing = {},  -- [key] = famKey of the blessing I last put on them
   attempt = nil,    -- { key, fam, t } last click we prepared
   itemTry = {},     -- [family key] = { t =, n = } last time I used that item from here
+  tracking = nil,   -- family key of the tracking I last saw myself cast (cleared on death)
   oom = false,
   inCombat = false,
   list = {},
@@ -178,6 +179,34 @@ local function PetIsOut()
   return IsTrue(UnitExists, "pet") and not IsTrue(UnitIsDeadOrGhost, "pet")
 end
 
+-- Is any minimap tracking (Find Herbs, Track Beasts...) switched on? Tracking
+-- isn't a buff, so ask the tracking menu; older clients only give the icon of
+-- the active one. With neither, go by what I saw myself cast since I last died.
+-- Returns on (bool), how ("menu" / "icon" / "memory"), names of what is on.
+local function ActiveTracking()
+  local mem = state.tracking and ns.FAMILY_BY_KEY[state.tracking]
+  local list = ns.TrackingList()
+  if list and #list > 0 then
+    local names, readable = {}, true
+    for _, t in ipairs(list) do
+      if t.active == nil then readable = false break end
+      if t.active then names[#names + 1] = t.name end
+    end
+    if readable then return #names > 0, "menu", names end
+  end
+  if type(GetTrackingTexture) == "function" then
+    local ok, tex = pcall(GetTrackingTexture)
+    if ok and not IsSecret(tex) then
+      -- An icon is proof. No icon isn't proof of nothing on every client, so
+      -- what I cast since I last died still counts.
+      if tex ~= nil then return true, "icon", { ns.S(tex) } end
+      return mem ~= nil, "icon", { mem and ns.FamilyName(mem) or nil }
+    end
+  end
+  return mem ~= nil, "memory", { mem and ns.FamilyName(mem) or nil }
+end
+ns.ActiveTracking = ActiveTracking
+
 -- present (true/false/nil), mine (bool), aura data (when present)
 local function HasFamily(unit, fam, snap)
   if fam.weapon then
@@ -195,6 +224,8 @@ local function HasFamily(unit, fam, snap)
     return PetIsOut(), true
   elseif fam.kind == "conjure" then
     return ns.HasProduct(fam), true
+  elseif fam.kind == "track" then
+    return (ActiveTracking()), true
   end
   local names = ns.FamilyAuraNames(fam)
   if snap then
@@ -354,12 +385,12 @@ function ns.Evaluate(unit)
           -- They have one of the set. Refresh it only if it is one I offer. Where one
           -- check answers for the whole set (weapon, pet, Well Fed) we can't tell
           -- which member it is, so the one to renew is the one I picked.
-          local shared = m.weapon or m.kind == "pet" or m.excl == "food"
+          local shared = m.weapon or m.kind == "pet" or m.kind == "track" or m.excl == "food"
           local r = shared and wanted or m
           if r.known and ns.IsEnabled(r) and applies(r) and Expiring(aura) then offer(r, true, aura) end
           return
         end
-        if m.weapon or m.kind == "pet" or m.excl == "food" then break end -- one check answers for the whole set
+        if m.weapon or m.kind == "pet" or m.kind == "track" or m.excl == "food" then break end -- one check answers for the whole set
       end
     end
     offer(wanted)
@@ -877,7 +908,13 @@ ns.CheckMouseover = CheckMouseover
 ns.On("UNIT_SPELLCAST_SUCCEEDED", function(_, unit, _, spellID)
   if unit ~= "player" or IsSecret(spellID) then return end
   local a = state.attempt
-  local fam = a and ns.FamilyOfSpell(spellID)
+  local cast = ns.FamilyOfSpell(spellID)
+  if cast and cast.kind == "track" then
+    -- Remember it, however it was cast: the fallback when the client can't say.
+    state.tracking = cast.key
+    ns.MarkDirty()
+  end
+  local fam = a and cast
   if not (a and fam and fam == a.fam and GetTime() - a.t < 10) then return end
   if reach.pending and reach.pending.key == a.key then reach.pending.hit = true end
   state.justCast[a.key .. ":" .. fam.key] = GetTime() + CAST_GRACE
@@ -988,6 +1025,10 @@ ns.On("UPDATE_SHAPESHIFT_FORM", function() dirty = true end)
 ns.On("UPDATE_SHAPESHIFT_FORMS", function() dirty = true end)
 ns.On("UNIT_INVENTORY_CHANGED", function(_, unit) if unit == "player" then dirty = true end end)
 ns.On("PLAYER_MOUNT_DISPLAY_CHANGED", function() dirty = true end)
+ns.On("MINIMAP_UPDATE_TRACKING", function() dirty = true end)
+ns.On("PLAYER_DEAD", function() state.tracking = nil dirty = true end) -- tracking drops on death
+ns.On("PLAYER_ALIVE", function() dirty = true end)
+ns.On("PLAYER_UNGHOST", function() dirty = true end)
 ns.On("SPELLS_CHANGED", Rescan)
 ns.On("LEARNED_SPELL_IN_TAB", Rescan)
 ns.On("PLAYER_LEVEL_UP", Rescan)

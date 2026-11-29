@@ -15,6 +15,7 @@
 --              "form"    stance / shapeshift bar (strict: only a ticked one counts)
 --              "pet"     a living pet is out
 --              "conjure" the product is in my bags (items = ids, match = name test)
+--              "track"   minimap tracking (Find Herbs...): any tracking being on counts
 --   label    display name when the spell names differ per rank
 --   shard    needs a Soul Shard
 --   itemID   (built at run time from my bags) food, flasks/elixirs, poisons
@@ -232,6 +233,43 @@ ns.FAMILIES = {
     ids = { 20164 } },
   { key = "sealfury", class = "PALADIN", en = "Seal of Fury", default = false, self = true, excl = "seal",
     ids = { 1311649 } },
+
+  ---------------------------------------------------------------- Tracking
+  -- Minimap tracking from professions, races and classes. Only one can be on,
+  -- and it drops when I die. Any tracking counts as done.
+  { key = "findherbs", class = "ANY", en = "Find Herbs", default = false, self = true, excl = "tracking", kind = "track",
+    ids = { 2383 } },
+  { key = "findminerals", class = "ANY", en = "Find Minerals", default = false, self = true, excl = "tracking", kind = "track",
+    ids = { 2580 } },
+  { key = "findfish", class = "ANY", en = "Find Fish", default = false, self = true, excl = "tracking", kind = "track",
+    ids = { 43308 } },
+  { key = "findtreasure", class = "ANY", en = "Find Treasure", default = false, self = true, excl = "tracking", kind = "track",
+    ids = { 2481 } },
+  { key = "trackbeasts", class = "HUNTER", en = "Track Beasts", default = false, self = true, excl = "tracking", kind = "track",
+    ids = { 1494 } },
+  { key = "trackhumanoids", class = "HUNTER", en = "Track Humanoids", default = false, self = true, excl = "tracking", kind = "track",
+    ids = { 19883 } },
+  { key = "trackundead", class = "HUNTER", en = "Track Undead", default = false, self = true, excl = "tracking", kind = "track",
+    ids = { 19884 } },
+  { key = "trackhidden", class = "HUNTER", en = "Track Hidden", default = false, self = true, excl = "tracking", kind = "track",
+    ids = { 19885 } },
+  { key = "trackelementals", class = "HUNTER", en = "Track Elementals", default = false, self = true, excl = "tracking", kind = "track",
+    ids = { 19880 } },
+  { key = "trackdemons", class = "HUNTER", en = "Track Demons", default = false, self = true, excl = "tracking", kind = "track",
+    ids = { 19878 } },
+  { key = "trackgiants", class = "HUNTER", en = "Track Giants", default = false, self = true, excl = "tracking", kind = "track",
+    ids = { 19882 } },
+  { key = "trackdragonkin", class = "HUNTER", en = "Track Dragonkin", default = false, self = true, excl = "tracking", kind = "track",
+    ids = { 19879 } },
+  { key = "sensedemons", class = "WARLOCK", en = "Sense Demons", default = false, self = true, excl = "tracking", kind = "track",
+    ids = { 5500 } },
+  { key = "senseundead", class = "PALADIN", en = "Sense Undead", default = false, self = true, excl = "tracking", kind = "track",
+    ids = { 5502 } },
+}
+
+-- Spellbook entries that share a name with a family above but must not be used.
+local SKIP_IDS = {
+  [5225] = true, -- druid Track Humanoids: only works in Cat Form
 }
 
 ns.FAMILY_BY_KEY = {}
@@ -366,6 +404,7 @@ local function ScanSpellbook()
   end
   return byName
 end
+ns.ScanSpellbook = ScanSpellbook
 
 local function RankNumber(id)
   if not (C_Spell and C_Spell.GetSpellSubtext) then return nil end
@@ -374,12 +413,43 @@ local function RankNumber(id)
   return tonumber(sub:match("(%d+)"))
 end
 
+-- The minimap tracking menu: { { name =, active =, spellID =, texture = }... },
+-- spells only, or nil when this client has no such list. The entry is a table
+-- on newer clients and a row of values on older ones.
+function ns.TrackingList()
+  local M = C_Minimap
+  if not (M and type(M.GetNumTrackingTypes) == "function" and type(M.GetTrackingInfo) == "function") then return nil end
+  local okN, n = pcall(M.GetNumTrackingTypes)
+  if not okN or ns.IsSecret(n) or type(n) ~= "number" then return nil end
+  local out = {}
+  for i = 1, n do
+    local ok, a, tex, active, kind, _, spellID = pcall(M.GetTrackingInfo, i)
+    if ok and not ns.IsSecret(a) and a ~= nil then
+      local name = a
+      if type(a) == "table" then
+        name, tex, active, kind, spellID = a.name, a.texture, a.active, a.type, a.spellID
+      end
+      if ns.IsSecret(name) or type(name) ~= "string" then name = nil end
+      if ns.IsSecret(spellID) or type(spellID) ~= "number" then spellID = nil end
+      if ns.IsSecret(kind) then kind = nil end
+      if ns.IsSecret(tex) then tex = nil end
+      -- Leave out town services (mailbox, innkeeper...): those aren't spells.
+      if name and (spellID or kind == "spell") then
+        -- active: true / false, or nil when the client hides it
+        out[#out + 1] = { name = name, active = ns.Bool(active), spellID = spellID, texture = tex }
+      end
+    end
+  end
+  return out
+end
+
 -- Rebuild the list of families I can cast.
 --   fam.known = ranks I know, lowest first: { id =, level = }
 --   fam.top   = the best rank to cast (id), or the spell name if only that is known
 function ns.RebuildKnown()
   local book = ScanSpellbook()
   local known = {}
+  local tracking -- minimap tracking menu, read once if needed
   for _, fam in ipairs(ns.FAMILIES) do
     local ranks, have = {}, {}
     for i, id in ipairs(fam.ids) do
@@ -394,7 +464,7 @@ function ns.RebuildKnown()
       if extra then
         local best, bestRank = nil, -1
         for order, id in ipairs(extra) do
-          if not have[id] then
+          if not have[id] and not SKIP_IDS[id] then
             local r = RankNumber(id) or order
             if r > bestRank then best, bestRank = id, r end
           end
@@ -407,6 +477,18 @@ function ns.RebuildKnown()
           if not last or (lastRank and realRank and realRank > lastRank) then
             ranks[#ranks + 1] = { id = best, level = last and last.level or 1 }
           end
+        end
+      end
+    end
+    -- Tracking I have that the spellbook doesn't show under this id or name:
+    -- take the spell the minimap tracking menu lists for it.
+    if fam.kind == "track" and #ranks == 0 then
+      tracking = tracking or ns.TrackingList() or {}
+      local want = nameFromAPI(fam.ids[1]) or fam.en
+      for _, t in ipairs(tracking) do
+        if t.spellID and not SKIP_IDS[t.spellID] and (t.name == want or t.name == fam.en) then
+          ranks[1] = { id = t.spellID, level = 1 }
+          break
         end
       end
     end

@@ -101,6 +101,25 @@ function ns.ShowDiagnostics()
       fam.manaOnly and (", manaOnly=" .. S(ns.IsManaOnly(fam))) or ""))
   end
 
+  -- Tracking (Find Herbs...): what the client lists, and how "is it on" was decided.
+  local okT, tOn, tHow, tNames = pcall(ns.ActiveTracking)
+  add("-- tracking: " .. (okT and ("on=" .. S(tOn) .. " via " .. S(tHow) .. " [" .. table.concat(tNames or {}, ", ") .. "]") or ("ERR " .. S(tOn)))
+    .. " GetTrackingTexture=" .. Q(GetTrackingTexture) .. " remembered=" .. S(ns.state.tracking))
+  local menu = ns.TrackingList()
+  if not menu then
+    add("  tracking menu: not available on this client")
+  else
+    local parts = {}
+    for _, t in ipairs(menu) do parts[#parts + 1] = t.name .. "#" .. S(t.spellID) .. (t.active and "*" or (t.active == nil and "?" or "")) end
+    add("  tracking menu (" .. #menu .. "): " .. table.concat(parts, ", "))
+  end
+  local inBook = {}
+  for name, ids in pairs(ns.ScanSpellbook()) do
+    if name:find("^Find ") or name:find("^Track ") or name:find("^Sense ") then inBook[#inBook + 1] = name .. "#" .. table.concat(ids, "/") end
+  end
+  table.sort(inBook)
+  add("  tracking in spellbook: " .. (#inBook > 0 and table.concat(inBook, ", ") or "none"))
+
   add("-- settings: wheel=" .. S(ns.db.wheel) .. " (" .. S(ns.db.wheelKey) .. ") wheelHover=" .. S(ns.db.wheelHover)
     .. " skipPvP=" .. S(ns.db.skipPvP) .. " downrank=" .. S(ns.db.downrank) .. " maxRows=" .. S(ns.db.maxRows))
 

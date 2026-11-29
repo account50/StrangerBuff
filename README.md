@@ -6,7 +6,7 @@ It shows a small box listing nearby friendly players who are missing one of your
 
 - Built for WoW Forever, client 1.60.x, interface 16001.
 - Standalone: no other addons or libraries needed.
-- Works for every class. The buff list comes from your spellbook and your bags.
+- Works for every class. The buff list comes from your spellbook and your bags, and includes profession tracking such as Find Herbs.
 - Everything is set up from an options window. No slash commands needed.
 
 ## Install
@@ -118,10 +118,13 @@ These also show on your [Me] row. They aren't ordinary buffs, so each is checked
 | Paladin seals | Any seal is up | Casts the seal you ticked |
 | Warrior stances, druid forms, Shadowform | You're in a stance or form you ticked | Switches to it |
 | Hunter and warlock pets | A living pet is out (ignored while mounted) | Calls or summons it |
+| Tracking: Find Herbs, Find Minerals, Find Fish, Find Treasure, hunter Track abilities, Sense Demons, Sense Undead | Any minimap tracking is on | Switches on the one you ticked |
 | Mage food, water and mana gems; warlock Healthstone, Soulstone, Spellstone, Firestone | One is in your bags (or held) | Conjures it. Warlock stones and most demons need a Soul Shard. |
 | Rogue poisons, per hand | That weapon has a temporary enchant | Applies your best rank of the poison you ticked |
 | Food | You have "Well Fed" | Eats the food you ticked |
 | Flasks and elixirs | You have the buff with the same name as the item's effect | Drinks it |
+
+Tracking drops when you die, which is when the reminder is useful. Because any tracking counts as done, switching to a different one by hand won't bring the reminder back. Tracking isn't an ordinary buff, so the addon asks the minimap tracking menu whether one is on. If the client doesn't offer that, it goes by what it saw you cast since you last died.
 
 Food, flasks, elixirs and poisons are recognised from what is in your bags, so they are only listed in options while you carry them. After the addon uses an item it won't offer it again for 30 seconds. If it still can't see the effect, it stops offering that item for the session instead of using up the stack.
 
