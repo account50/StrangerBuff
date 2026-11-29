@@ -2,7 +2,7 @@
 -- the addon compartment, or Esc > Options > AddOns). Only uses basic templates.
 local ADDON, ns = ...
 
-local W, H = 440, 760
+local W, H = 500, 760
 local f = CreateFrame("Frame", "StrangerBuffOptions", UIParent)
 f:SetSize(W, H)
 f:SetPoint("CENTER")
@@ -152,7 +152,7 @@ local buffArea = CreateFrame("Frame", nil, scroll)
 buffArea:SetSize(W - 28 - 24, LIST_H)
 scroll:SetScrollChild(buffArea)
 
-local buffRows = {} -- [family key] = { check =, mana =, note =, icon = }
+local buffRows = {} -- [family key] = { check =, mana =, scope =, note =, icon = }
 local noBuffs = f:CreateFontString(nil, "OVERLAY", "GameFontDisable")
 noBuffs:SetPoint("TOPLEFT", scroll, 6, -6)
 noBuffs:SetWidth(W - 70)
@@ -176,10 +176,13 @@ local SET_LABEL = {
   ohpoison = "off hand",
 }
 
+local SCOPE_LABEL = { all = "Everyone", raid = "My raid", party = "My party", me = "Only me" }
+
 local function BuildBuffList()
   for _, r in pairs(buffRows) do
     r.check:Hide()
     if r.mana then r.mana:Hide() end
+    if r.scope then r.scope:Hide() end
   end
   local known = ns.RebuildKnown()
   noBuffs:SetShown(#known == 0)
@@ -224,6 +227,36 @@ local function BuildBuffList()
         r.mana:SetSize(18, 18)
         r.mana.label:SetFontObject("GameFontHighlightSmall")
       end
+      if not fam.self then
+        -- A buff I can give to others: choose who it's for. Click to step through.
+        local b = CreateFrame("Button", nil, buffArea, "UIPanelButtonTemplate")
+        b:SetSize(76, 18)
+        b:SetNormalFontObject("GameFontHighlightSmall")
+        b:SetHighlightFontObject("GameFontHighlightSmall")
+        b.refresh = function() b:SetText(SCOPE_LABEL[ns.Scope(fam)]) end
+        b:SetScript("OnClick", function()
+          local cur, nextScope = ns.Scope(fam), ns.SCOPES[1]
+          for i, s in ipairs(ns.SCOPES) do
+            if s == cur then nextScope = ns.SCOPES[i % #ns.SCOPES + 1] break end
+          end
+          ns.db.scope[fam.key] = (nextScope ~= "all") and nextScope or nil
+          b.refresh()
+          ns.ApplySettings()
+        end)
+        b:SetScript("OnEnter", function(self)
+          GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+          GameTooltip:SetText("Who gets " .. ns.FamilyName(fam))
+          GameTooltip:AddLine("Click to change. You're always included.", 1, 1, 1, true)
+          GameTooltip:AddLine(" ")
+          GameTooltip:AddLine("Everyone: any friendly player nearby.", 1, 1, 1, true)
+          GameTooltip:AddLine("My raid: only players in your party or raid.", 1, 1, 1, true)
+          GameTooltip:AddLine("My party: only your own party (your subgroup in a raid).", 1, 1, 1, true)
+          GameTooltip:AddLine("Only me: nobody else.", 1, 1, 1, true)
+          GameTooltip:Show()
+        end)
+        b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        r.scope = b
+      end
       buffRows[fam.key] = r
     end
     r.icon:SetTexture(ns.FamilyIcon(fam))
@@ -236,6 +269,12 @@ local function BuildBuffList()
       r.mana:SetPoint("TOPLEFT", 252, -(i - 1) * ROW_H - 3)
       r.mana:Show()
       r.mana.refresh()
+    end
+    if r.scope then
+      r.scope:ClearAllPoints()
+      r.scope:SetPoint("TOPLEFT", 368, -(i - 1) * ROW_H - 3)
+      r.scope:Show()
+      r.scope.refresh()
     end
   end
   buffArea:SetHeight(math.max(LIST_H, #known * ROW_H))

@@ -74,6 +74,7 @@ end
 ns.DEFAULTS = {
   buffs = {},            -- [familyKey] = true/false; nil means "use family default"
   manaOnly = {},         -- [familyKey] = true/false; nil means "use family default"
+  scope = {},            -- [familyKey] = "me" / "party" / "raid": who gets this buff; nil means everyone
   skipPvP = true,
   downrank = true,
   showTarget = true,
@@ -148,6 +149,13 @@ ns.On("ADDON_LOADED", function(_, name)
   StrangerBuffCharDB.clickMethod = nil  -- removed settings: a click on a name always buffs directly
   StrangerBuffCharDB.clickTargets = nil
   merge(StrangerBuffCharDB, ns.DEFAULTS)
+  -- The first version of "who is this buff for" was a single "only me" flag.
+  if type(StrangerBuffCharDB.selfOnly) == "table" then
+    for k, v in pairs(StrangerBuffCharDB.selfOnly) do
+      if v and StrangerBuffCharDB.scope[k] == nil then StrangerBuffCharDB.scope[k] = "me" end
+    end
+  end
+  StrangerBuffCharDB.selfOnly = nil
   ns.db = StrangerBuffCharDB
   ns.diag = StrangerBuffDiag
 end)

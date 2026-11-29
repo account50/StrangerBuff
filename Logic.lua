@@ -43,13 +43,57 @@ local function UnitKey(unit)
 end
 ns.UnitKey = UnitKey
 
+local function IsTrue(fn, ...) return Bool(Call(fn, ...)) == true end
+
+-- Name-only form of the key, for matching a player whose GUID one token hides.
+local function NameKey(unit)
+  local ok, a, b = pcall(UnitName, unit)
+  if not ok or IsSecret(a) or type(a) ~= "string" or a == "" then return nil end
+  if not IsSecret(b) and type(b) == "string" and b ~= "" then return a .. "-" .. b end
+  return a
+end
+
+-- My party and raid. Unlike strangers, these players have unit tokens of their
+-- own, so they are known without a nameplate. party1-4 are my own party, also
+-- inside a raid (my subgroup); raid1-40 are everyone in the raid, me included.
+local roster = { byKey = {}, units = {}, at = -1000, dirty = true }
+local function Roster()
+  local now = GetTime()
+  if not roster.dirty and now - roster.at < 5 then return roster end
+  roster.byKey, roster.units, roster.at, roster.dirty = {}, {}, now, false
+  local function add(unit, party)
+    if not IsTrue(UnitExists, unit) or IsTrue(UnitIsUnit, unit, "player") then return end
+    local k, n = UnitKey(unit), NameKey(unit)
+    local e = (k and roster.byKey[k]) or (n and roster.byKey[n])
+    if e then
+      e.party = e.party or party
+      return
+    end
+    if not (k or n) then return end
+    e = { unit = unit, party = party }
+    if k then roster.byKey[k] = e end
+    if n then roster.byKey[n] = e end
+    roster.units[#roster.units + 1] = e
+  end
+  for i = 1, 4 do add("party" .. i, true) end
+  for i = 1, 40 do add("raid" .. i, false) end
+  return roster
+end
+ns.Roster = Roster
+
+-- nil (not in my group), "party" (my own party) or "raid" (elsewhere in my raid)
+local function GroupRelation(unit, key)
+  local by = Roster().byKey
+  local e = (key and by[key]) or by[NameKey(unit) or ""]
+  if not e then return nil end
+  return e.party and "party" or "raid"
+end
+
 local function UnitShortName(unit)
   local ok, n = pcall(UnitName, unit)
   if ok and not IsSecret(n) and type(n) == "string" then return n end
   return "?"
 end
-
-local function IsTrue(fn, ...) return Bool(Call(fn, ...)) == true end
 
 local function IsManaUser(unit)
   local pt = Call(UnitPowerType, unit)
@@ -242,9 +286,21 @@ function ns.Evaluate(unit)
   local missing = {}
   local unreadable = false
 
+  -- Is this unit someone the buff is meant for (per-buff option)? I always am.
+  local relation, relationKnown = nil, false
+  local function inScope(fam)
+    if isSelf then return true end
+    local scope = ns.Scope(fam)
+    if scope == "all" then return true end
+    if scope == "me" then return false end
+    if not relationKnown then relation, relationKnown = GroupRelation(unit, key), true end
+    if scope == "party" then return relation == "party" end
+    return relation ~= nil -- "raid": anyone in my party or raid
+  end
+
   -- Does this family apply to this unit at all?
   local function applies(fam)
-    if fam.self and not isSelf then return false end
+    if not inScope(fam) then return false end
     if fam.broken then return false end
     if fam.shard and ns.BagCount(6265) == 0 then return false end -- no Soul Shard
     if fam.itemID and ns.BagCount(fam.itemID) == 0 then return false end
@@ -399,18 +455,28 @@ local function FindUnitByKey(key)
     local u = "nameplate" .. i
     if IsTrue(UnitExists, u) and UnitKey(u) == key then return u end
   end
+  -- A party or raid member with no nameplate showing.
+  local e = Roster().byKey[key]
+  if e then
+    if IsTrue(UnitExists, e.unit) and UnitKey(e.unit) == key then return e.unit end
+    roster.dirty = true -- the group changed under us; look again next time
+  end
   return nil
 end
 ns.FindUnitByKey = FindUnitByKey
 
 function ns.BuildList()
   local list, byKey, unreadable, seenAny = {}, {}, 0, 0
+  local considered = {} -- keys (GUID and name) already looked at through another token
   local now = GetTime()
 
   local function consider(unit, isTarget, isSelf)
     local info, why = ns.Evaluate(unit)
     if why == "unreadable" then unreadable = unreadable + 1 end
     if not info then return end
+    considered[info.key] = true
+    local nk = NameKey(unit)
+    if nk then considered[nk] = true end
     seenAny = seenAny + 1
     if #info.missing == 0 then return end
     if byKey[info.key] then
@@ -439,6 +505,15 @@ function ns.BuildList()
   for i = 1, MAX_PLATES do
     local u = "nameplate" .. i
     if IsTrue(UnitExists, u) then consider(u, false) end
+  end
+  -- Party and raid members close enough for the game to show them, whether or
+  -- not they have a nameplate up.
+  for _, e in ipairs(Roster().units) do
+    local u = e.unit
+    if IsTrue(UnitExists, u) and IsTrue(UnitIsVisible, u) then
+      local k, nk = UnitKey(u), NameKey(u)
+      if not ((k and considered[k]) or (nk and considered[nk])) then consider(u, false) end
+    end
   end
 
   table.sort(list, function(a, b)
@@ -610,7 +685,8 @@ local function Prepare(btn, unit, sfx, reachable)
   local name = UnitShortName(unit)
 
   if unit ~= "target" and unit ~= "mouseover" and unit ~= "player" then
-    -- A nameplate token: the client ignores actions aimed at it.
+    -- A nameplate token: the client ignores actions aimed at it. Party and raid
+    -- tokens take the same proven route (select by name, then cast at target).
     if not reachable then
       LogPrep(btn, "can't reach " .. name .. " (unit=" .. unit .. ")")
       return false
@@ -891,8 +967,12 @@ ns.On("ADDON_ACTION_BLOCKED", function(_, addon, fn) if addon == ADDON then ns.L
 ns.On("ADDON_ACTION_FORBIDDEN", function(_, addon, fn) if addon == ADDON then ns.Log("FORBIDDEN " .. ns.S(fn)) end end)
 ns.On("UPDATE_MOUSEOVER_UNIT", function() CheckMouseover() end)
 ns.On("UNIT_AURA", function(_, unit)
-  if type(unit) == "string" and not IsSecret(unit) and (unit == "target" or unit:find("^nameplate")) then dirty = true end
+  if type(unit) == "string" and not IsSecret(unit)
+    and (unit == "target" or unit:find("^nameplate") or unit:find("^party") or unit:find("^raid")) then dirty = true end
 end)
+local function GroupChanged() roster.dirty = true dirty = true end
+ns.On("GROUP_ROSTER_UPDATE", GroupChanged)
+ns.On("PLAYER_ENTERING_WORLD", GroupChanged)
 ns.On("PLAYER_UPDATE_RESTING", function() dirty = true end)
 ns.On("UNIT_POWER_UPDATE", function(_, unit) if unit == "player" and state.oom then dirty = true end end)
 

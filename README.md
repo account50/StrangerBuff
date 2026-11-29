@@ -56,7 +56,7 @@ It copies the addon into the default macOS AddOns folder and only touches `AddOn
 
 ## How to use it
 
-1. Turn on **friendly player nameplates** (Shift+V, or Esc > Options > Nameplates). The addon finds nearby players through their nameplates.
+1. Turn on **friendly player nameplates** (Shift+V, or Esc > Options > Nameplates). The addon finds nearby players through their nameplates. Your own party and raid members are found without one.
 2. The **StrangerBuff box** lists nearby friendly players who are missing one of your buffs. Their names are class-colored, and icons show what each one is missing.
 3. **Click a name** to cast their next missing buff on them. Click again for the next one. While your mouse is over the box, rows hold still, and anyone who gets fully buffed stays listed as "done" until you move away.
 4. **Scroll the mouse wheel** (down by default) to buff:
@@ -94,6 +94,21 @@ Tick the ones you want in options. Only buffs your character has learned are lis
 
 Buffs separated by "/" are "one at a time" sets: having any of them up counts as buffed, and the first one you've ticked is the one offered. Buffs for other players also apply to you.
 
+### Who each buff is for
+
+Every buff in the "For other players" column has a button next to it in options. Click it to step through who gets that buff:
+
+| Setting | Who is offered the buff |
+|---|---|
+| **Everyone** (default) | Any friendly player nearby |
+| **My raid** | Only players in your party or raid |
+| **My party** | Only your own party. In a raid, that's your subgroup. |
+| **Only me** | Nobody else |
+
+You're always included, whatever the setting. So you can hand out Power Word: Fortitude to everyone, keep Water Walking for your party, and keep Water Breathing for yourself. The choice is saved per buff and per character.
+
+Party and raid members are listed as soon as they're close enough for the game to show them, even without a nameplate. Strangers still need a nameplate.
+
 ### Reminders for yourself (all off until you tick them)
 
 These also show on your [Me] row. They aren't ordinary buffs, so each is checked its own way:
@@ -123,6 +138,7 @@ Measured on this client: a cast aimed at your target or at the player under your
 - Paladins: you keep at most one of your own blessings on a player. A blessing another paladin already put on them is never recast.
 - Uses a lower rank on players too low for your top rank (option).
 - Divine Spirit, Arcane Intellect and Blessing of Wisdom go only to mana users (per-buff option).
+- A buff set to **My raid**, **My party** or **Only me** is never offered to anyone outside that circle (per-buff option).
 - Skips dead players, players out of range (shown dimmed), and for 5 seconds anyone a cast just failed on (for example, line of sight).
 - Skips PvP-flagged players while you are not flagged yourself, so you don't get flagged by accident (option). Once you're flagged too, they're buffed like anyone else.
 - Out of mana: nothing is cast, and one quiet chat line tells you.
@@ -131,7 +147,7 @@ Measured on this client: a cast aimed at your target or at the player under your
 ## Limitations
 
 - **Out of combat only.** The game hides buff data from addons during combat, so the box pauses.
-- **Friendly nameplates must be on.** That is the only way an addon can see who is nearby.
+- **Friendly nameplates must be on to see strangers.** That is the only way an addon can see who is nearby outside your own party or raid.
 - **Buffing from the box changes your target for a moment.** Forever gives addons no other way to reach a player who isn't your target or under your cursor. With the default setting you're returned to your previous target.
 - **English client only for items.** Food, flasks, elixirs and poisons are recognised by English names and tooltip text.
 - **An addon can't cast by itself.** Every cast comes from your own click, key press or wheel scroll.

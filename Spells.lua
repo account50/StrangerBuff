@@ -6,7 +6,8 @@
 --            levels below it, so we downrank for low-level players.
 --   group    group / greater versions that also count as "already has it"
 --   groupEq  which single-target rank each group rank is as strong as
---   self     only castable on myself: shown on my own [Me] row only
+--   self     only castable on myself: shown on my own [Me] row only. Any other
+--            buff can be limited per buff to me, my party or my raid (ns.Scope).
 --   excl     "one at a time" set (shields, armors, aspects, auras...): having any
 --            member counts; the first ENABLED member I know is the one offered
 --   weapon   temporary weapon enchant, not an aura (shaman imbues, poisons)
@@ -434,6 +435,19 @@ function ns.IsEnabled(fam)
   local v = ns.db and ns.db.buffs[fam.key]
   if v == nil then return fam.default and true or false end
   return v
+end
+
+-- Who a buff is for (per-buff option). I'm always included.
+--   "all"    everyone nearby (default)
+--   "raid"   my party or raid
+--   "party"  my own party (my subgroup when in a raid)
+--   "me"     nobody else. Self buffs are always "me".
+ns.SCOPES = { "all", "raid", "party", "me" }
+function ns.Scope(fam)
+  if fam.self then return "me" end
+  local v = ns.db and ns.db.scope and ns.db.scope[fam.key]
+  if v == "me" or v == "party" or v == "raid" then return v end
+  return "all"
 end
 
 function ns.IsManaOnly(fam)

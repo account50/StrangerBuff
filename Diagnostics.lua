@@ -97,7 +97,7 @@ function ns.ShowDiagnostics()
     local ids = {}
     for _, r in ipairs(fam.known) do ids[#ids + 1] = tostring(r.id) end
     add(("  %s: ranks %s, cast #%s, enabled=%s%s%s%s"):format(ns.FamilyName(fam), table.concat(ids, ","), S(fam.top),
-      S(ns.IsEnabled(fam)), fam.self and ", self only" or "", fam.excl and (", set=" .. fam.excl) or "",
+      S(ns.IsEnabled(fam)), fam.self and ", self only" or (", for=" .. ns.Scope(fam)), fam.excl and (", set=" .. fam.excl) or "",
       fam.manaOnly and (", manaOnly=" .. S(ns.IsManaOnly(fam))) or ""))
   end
 
@@ -109,6 +109,14 @@ function ns.ShowDiagnostics()
     local m = {}
     for _, x in ipairs(e.missing) do m[#m + 1] = ns.FamilyName(x.fam) .. "#" .. tostring(x.spell) .. (x.refresh and " (refresh)" or "") end
     add(("  %s%s inRange=%s needs: %s"):format(e.isTarget and "[T] " or "", e.name, S(e.inRange), table.concat(m, ", ")))
+  end
+
+  local group = ns.Roster().units
+  add("-- my group: " .. #group .. " other member(s)")
+  for _, g in ipairs(group) do
+    local info, why = ns.Evaluate(g.unit)
+    add(("  %s (%s): %s visible=%s -> %s"):format(g.unit, g.party and "my party" or "raid", UnitLine(g.unit),
+      Q(UnitIsVisible, g.unit), info and (#info.missing .. " missing") or ("skipped: " .. S(why))))
   end
 
   add("-- nameplates:")
