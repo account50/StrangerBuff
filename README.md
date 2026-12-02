@@ -109,6 +109,18 @@ You're always included, whatever the setting. So you can hand out Power Word: Fo
 
 Party and raid members are listed as soon as they're close enough for the game to show them, even without a nameplate. Strangers still need a nameplate.
 
+### Paladins: blessings by class
+
+You can keep one of your blessings on each player. Left alone, the addon hands out the blessings you ticked in a fixed order: Kings first, then Wisdom for mana users or Might for everyone else.
+
+To decide it yourself, click **Blessings by class** at the top of the options window. It shows one row per class and one icon per blessing you know:
+
+- **Click a blessing** to give it to that class, for example Might for warriors and Wisdom for mages. Click it again to go back to automatic.
+- **Click the red cross** to never bless that class.
+- **All automatic** clears every choice.
+
+A blessing chosen for a class is used whether or not it's ticked, and it replaces another blessing of yours on that player. If another paladin already gave them that blessing, they get your next ticked blessing instead. To hand out only what you chose, untick the blessings in the main list. The choices are saved per character.
+
 ### Reminders for yourself (all off until you tick them)
 
 These also show on your [Me] row. They aren't ordinary buffs, so each is checked its own way:
@@ -138,7 +150,7 @@ Measured on this client: a cast aimed at your target or at the player under your
 
 - Any rank of a buff, or its group version (Prayer of Fortitude, Gift of the Wild, Arcane Brilliance, Greater Blessings), counts as already buffed. A buff that still has time left is never overwritten.
 - A buff in its last 10% (option) is offered as a refresh, but only when your rank is at least as strong as the one they have. If theirs is stronger, or its rank can't be read, they're left alone.
-- Paladins: you keep at most one of your own blessings on a player. A blessing another paladin already put on them is never recast.
+- Paladins: you keep at most one of your own blessings on a player. A blessing another paladin already put on them is never recast. The blessing you chose for a class comes first (see "Paladins: blessings by class").
 - Uses a lower rank on players too low for your top rank (option).
 - Divine Spirit, Arcane Intellect and Blessing of Wisdom go only to mana users (per-buff option).
 - A buff set to **My raid**, **My party** or **Only me** is never offered to anyone outside that circle (per-buff option).

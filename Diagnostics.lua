@@ -101,6 +101,16 @@ function ns.ShowDiagnostics()
       fam.manaOnly and (", manaOnly=" .. S(ns.IsManaOnly(fam))) or ""))
   end
 
+  -- Paladin: the blessing chosen for each class (saved value, and what it resolves to).
+  if #ns.KnownBlessings() > 0 then
+    local parts = {}
+    for _, class in ipairs(ns.BLESSING_CLASSES) do
+      local saved, used = ns.db.blessingFor[class], ns.BlessingFor(class)
+      parts[#parts + 1] = class .. "=" .. (used or "auto") .. ((saved and saved ~= used) and (" (saved " .. S(saved) .. ", not known)") or "")
+    end
+    add("-- blessings by class: " .. table.concat(parts, ", "))
+  end
+
   -- Tracking (Find Herbs...): what the client lists, and how "is it on" was decided.
   local okT, tOn, tHow, tNames = pcall(ns.ActiveTracking)
   add("-- tracking: " .. (okT and ("on=" .. S(tOn) .. " via " .. S(tHow) .. " [" .. table.concat(tNames or {}, ", ") .. "]") or ("ERR " .. S(tOn)))

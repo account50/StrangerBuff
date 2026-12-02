@@ -422,22 +422,37 @@ function ns.Evaluate(unit)
 
   -- Blessings: I can only keep one of mine on a player, and never overwrite
   -- the same blessing from another paladin.
-  local order = mana and BLESSING_ORDER_MANA or BLESSING_ORDER_PHYS
-  local done, candidate, renew, renewAura = false, nil, nil, nil
-  for _, k in ipairs(order) do
+  local okC, _, class = pcall(UnitClass, unit)
+  if not okC or IsSecret(class) or type(class) ~= "string" then class = nil end
+  local pickKey = ns.BlessingFor(class) -- per-class option: nil (automatic), "none" or a blessing
+  if pickKey == "none" then return { key = key, missing = missing } end
+  -- The blessing chosen for their class goes first, ticked or not, and the
+  -- "only mana users" rule doesn't apply to it: the choice was explicit.
+  local pick = pickKey and ns.FAMILY_BY_KEY[pickKey]
+  if pick and not inScope(pick) then pick = nil end
+  local seq = { pick }
+  for _, k in ipairs(mana and BLESSING_ORDER_MANA or BLESSING_ORDER_PHYS) do
     local fam = ns.FAMILY_BY_KEY[k]
-    if fam and fam.known and ns.IsEnabled(fam) and applies(fam) then
-      local has, mine, aura = HasFamily(unit, fam, snap)
-      if has == nil then return nil, "unreadable" end
-      if justCast(fam) then done = true end
-      if has and (mine or state.myBlessing[key] == k) then
-        -- My blessing is on them: done, unless it is about to run out.
-        if Expiring(aura) and not renew then renew, renewAura = fam, aura else done = true end
-      end
-      if not has and not candidate then candidate = fam end
-    end
+    if fam and fam ~= pick and fam.known and ns.IsEnabled(fam) and applies(fam) then seq[#seq + 1] = fam end
   end
-  if not done then
+  local cast, done, candidate, renew, renewAura = false, false, nil, nil, nil
+  for _, fam in ipairs(seq) do
+    local has, mine, aura = HasFamily(unit, fam, snap)
+    if has == nil then return nil, "unreadable" end
+    if justCast(fam) then cast = true end
+    if has and (mine or state.myBlessing[key] == fam.key) then
+      -- My blessing is on them: done, unless it is about to run out.
+      if Expiring(aura) and not renew then renew, renewAura = fam, aura else done = true end
+    end
+    -- The first one they lack that I can cast on someone their level.
+    if not has and not candidate and PickRank(fam, unit) then candidate = fam end
+  end
+  if cast then
+    -- just cast one: wait for it to show up
+  elseif pick and candidate == pick then
+    -- Their class's blessing is missing: it wins, even over another of mine.
+    offer(pick)
+  elseif not done then
     if renew then
       offer(renew, true, renewAura)
     elseif candidate then

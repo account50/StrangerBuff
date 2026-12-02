@@ -75,6 +75,7 @@ ns.DEFAULTS = {
   buffs = {},            -- [familyKey] = true/false; nil means "use family default"
   manaOnly = {},         -- [familyKey] = true/false; nil means "use family default"
   scope = {},            -- [familyKey] = "me" / "party" / "raid": who gets this buff; nil means everyone
+  blessingFor = {},      -- paladin: [CLASS] = blessing family key, or "none"; nil means automatic
   skipPvP = true,
   downrank = true,
   showTarget = true,

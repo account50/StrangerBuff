@@ -179,6 +179,195 @@ local SET_LABEL = {
 
 local SCOPE_LABEL = { all = "Everyone", raid = "My raid", party = "My party", me = "Only me" }
 
+-------------------------------------------------------------------------------
+-- Paladin: which blessing each class gets. A small window with one row per
+-- class and one icon per blessing I know. Click an icon to choose it, click it
+-- again to go back to automatic.
+-------------------------------------------------------------------------------
+local CLASS_NAME = { WARRIOR = "Warrior", ROGUE = "Rogue", HUNTER = "Hunter", MAGE = "Mage", WARLOCK = "Warlock",
+  PRIEST = "Priest", DRUID = "Druid", SHAMAN = "Shaman", PALADIN = "Paladin" }
+local function ClassName(token)
+  local n = LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[token]
+  return (type(n) == "string" and n ~= "") and n or CLASS_NAME[token] or token
+end
+
+local BW, BROW, CELL = 450, 28, 26
+local bless = CreateFrame("Frame", "StrangerBuffBlessings", f)
+bless:SetSize(BW, 92 + #ns.BLESSING_CLASSES * BROW + 76)
+bless:SetPoint("CENTER", f, "CENTER", 0, 80)
+bless:SetFrameStrata("FULLSCREEN_DIALOG")
+bless:SetClampedToScreen(true)
+bless:EnableMouse(true)
+bless:SetMovable(true)
+bless:RegisterForDrag("LeftButton")
+bless:SetScript("OnDragStart", bless.StartMoving)
+bless:SetScript("OnDragStop", bless.StopMovingOrSizing)
+bless:Hide()
+ns.blessingFrame = bless
+do
+  local bbg = bless:CreateTexture(nil, "BACKGROUND")
+  bbg:SetAllPoints()
+  bbg:SetColorTexture(0.05, 0.05, 0.08, 0.98)
+  local bar = bless:CreateTexture(nil, "BORDER")
+  bar:SetPoint("TOPLEFT")
+  bar:SetPoint("TOPRIGHT")
+  bar:SetHeight(28)
+  bar:SetColorTexture(0.1, 0.3, 0.5, 0.9)
+  local t = bless:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+  t:SetPoint("TOPLEFT", 12, -7)
+  t:SetText("Blessings by class")
+  local x = CreateFrame("Button", nil, bless, "UIPanelCloseButton")
+  x:SetPoint("TOPRIGHT", 0, 0)
+  local how = bless:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  how:SetPoint("TOPLEFT", 12, -38)
+  how:SetWidth(BW - 24)
+  how:SetJustifyH("LEFT")
+  how:SetText("Click a blessing to give it to that class. Click it again to go back to automatic. The red cross means no blessing for that class.")
+  local foot = bless:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+  foot:SetPoint("BOTTOMLEFT", 12, 40)
+  foot:SetWidth(BW - 24)
+  foot:SetJustifyH("LEFT")
+  foot:SetText("Automatic uses the blessings you ticked. A blessing chosen here is used for that class even if it isn't ticked. If another paladin already gave them that one, they get your next ticked blessing.")
+end
+
+bless.rows = {} -- [CLASS] = { label =, status =, none =, cells = { button per blessing } }
+
+local function MakeCell(class)
+  local b = CreateFrame("Button", nil, bless)
+  b:SetSize(CELL - 6, CELL - 6)
+  b.sel = b:CreateTexture(nil, "BACKGROUND")
+  b.sel:SetPoint("TOPLEFT", -2, 2)
+  b.sel:SetPoint("BOTTOMRIGHT", 2, -2)
+  b.sel:SetColorTexture(1, 0.82, 0, 1)
+  b.icon = b:CreateTexture(nil, "ARTWORK")
+  b.icon:SetAllPoints()
+  b:SetScript("OnClick", function(self)
+    -- Clicking the one already chosen goes back to automatic.
+    local cur = ns.db.blessingFor[class]
+    ns.db.blessingFor[class] = (cur ~= self.value) and self.value or nil
+    ns.ApplySettings()
+    bless.refresh()
+  end)
+  b:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:SetText(self.tipTitle or "")
+    GameTooltip:AddLine(self.tipText or "", 1, 1, 1, true)
+    GameTooltip:Show()
+  end)
+  b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  return b
+end
+
+function bless.refresh()
+  for _, class in ipairs(ns.BLESSING_CLASSES) do
+    local r = bless.rows[class]
+    if r then
+      local cur = ns.BlessingFor(class) -- nil when automatic, or when I no longer know the saved one
+      local name
+      for _, c in ipairs(r.cells) do
+        local on = c:IsShown() and cur == c.value
+        c.sel:SetShown(on)
+        c.icon:SetAlpha(on and 1 or (cur and 0.25 or 0.55))
+        if on then name = c.tipTitle end
+      end
+      r.none.sel:SetShown(cur == "none")
+      r.none.icon:SetAlpha(cur == "none" and 1 or (cur and 0.25 or 0.55))
+      if cur == "none" then
+        r.status:SetText("|cffff6060no blessing|r")
+      elseif name then
+        r.status:SetText(name)
+      else
+        r.status:SetText("|cff909090automatic|r")
+      end
+    end
+  end
+end
+
+local function BuildBlessings()
+  local list = ns.KnownBlessings()
+  for i, class in ipairs(ns.BLESSING_CLASSES) do
+    local r = bless.rows[class]
+    local top = -(74 + (i - 1) * BROW)
+    if not r then
+      r = { cells = {} }
+      r.label = bless:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+      r.label:SetPoint("TOPLEFT", 14, top - 4)
+      r.label:SetText(ClassName(class))
+      local c = RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
+      if c and c.r then r.label:SetTextColor(c.r, c.g, c.b) end
+      r.status = bless:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+      r.status:SetJustifyH("LEFT")
+      r.none = MakeCell(class)
+      r.none.value = "none"
+      r.none.icon:SetTexture("Interface\\Buttons\\UI-GroupLoot-Pass-Up")
+      r.none.tipTitle = "No blessing"
+      r.none.tipText = "Never bless a " .. ClassName(class) .. ". Click again for automatic."
+      bless.rows[class] = r
+    end
+    for j, fam in ipairs(list) do
+      local c = r.cells[j]
+      if not c then
+        c = MakeCell(class)
+        c.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        r.cells[j] = c
+      end
+      c.value = fam.key
+      c.tipTitle = ns.FamilyName(fam)
+      c.tipText = "Give this to every " .. ClassName(class) .. ". Click again for automatic."
+      c.icon:SetTexture(ns.FamilyIcon(fam))
+      c:ClearAllPoints()
+      c:SetPoint("TOPLEFT", 100 + (j - 1) * CELL, top)
+      c:Show()
+    end
+    for j = #list + 1, #r.cells do
+      r.cells[j].value = nil
+      r.cells[j]:Hide()
+    end
+    local x = 100 + #list * CELL + 8
+    r.none:ClearAllPoints()
+    r.none:SetPoint("TOPLEFT", x, top)
+    r.status:ClearAllPoints()
+    r.status:SetPoint("TOPLEFT", x + CELL + 6, top - 4)
+  end
+  bless.refresh()
+end
+bless:SetScript("OnShow", BuildBlessings)
+
+local blessReset = CreateFrame("Button", nil, bless, "UIPanelButtonTemplate")
+blessReset:SetSize(150, 22)
+blessReset:SetPoint("BOTTOMLEFT", 12, 10)
+blessReset:SetText("All automatic")
+blessReset:SetScript("OnClick", function()
+  for k in pairs(ns.db.blessingFor) do ns.db.blessingFor[k] = nil end
+  ns.ApplySettings()
+  bless.refresh()
+end)
+local blessDone = CreateFrame("Button", nil, bless, "UIPanelButtonTemplate")
+blessDone:SetSize(80, 22)
+blessDone:SetPoint("BOTTOMRIGHT", -12, 10)
+blessDone:SetText("Done")
+blessDone:SetScript("OnClick", function() bless:Hide() end)
+
+-- Shown next to the "Buffs to give" heading, for a character who knows a blessing.
+local blessBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+blessBtn:SetSize(150, 18)
+blessBtn:SetPoint("TOPLEFT", 120, y + 3)
+blessBtn:SetNormalFontObject("GameFontHighlightSmall")
+blessBtn:SetHighlightFontObject("GameFontHighlightSmall")
+blessBtn:SetText("Blessings by class")
+blessBtn:SetScript("OnClick", function()
+  if bless:IsShown() then bless:Hide() else bless:Show() end
+end)
+blessBtn:SetScript("OnEnter", function(self)
+  GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+  GameTooltip:SetText("Blessings by class")
+  GameTooltip:AddLine("Choose which blessing each class gets, for example Might for warriors and Wisdom for mages.", 1, 1, 1, true)
+  GameTooltip:Show()
+end)
+blessBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+blessBtn:Hide()
+f:SetScript("OnHide", function() bless:Hide() end)
+
 local function BuildBuffList()
   for _, r in pairs(buffRows) do
     r.check:Hide()
@@ -187,6 +376,9 @@ local function BuildBuffList()
   end
   local known = ns.RebuildKnown()
   noBuffs:SetShown(#known == 0)
+  local anyBlessing = #ns.KnownBlessings() > 0
+  blessBtn:SetShown(anyBlessing)
+  if not anyBlessing then bless:Hide() end
   buffHint:SetShown(#known * ROW_H > LIST_H)
   for i, fam in ipairs(known) do
     local r = buffRows[fam.key]
@@ -207,6 +399,8 @@ local function BuildBuffList()
         tip = "Part of a set where only one can be active. If you tick several, the first one in this list that you know is used. Having any of them up counts as buffed."
       elseif fam.self then
         tip = "A buff for yourself. It shows on your own [Me] row."
+      elseif fam.blessing then
+        tip = "You can keep one of your blessings on each player. Ticked blessings are handed out automatically. To choose which class gets which, use \"Blessings by class\" above."
       end
       r.check = Check(buffArea, ns.FamilyName(fam), 0, 0,
         function() return ns.IsEnabled(fam) end,

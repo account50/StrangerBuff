@@ -21,7 +21,8 @@
 --   itemID   (built at run time from my bags) food, flasks/elixirs, poisons
 --   multi    each rank has its own name (Detect Lesser/…/Greater Invisibility)
 --   manaOnly only useful to mana users (per-buff toggle, default on)
---   blessing paladin blessing: I can only keep one of mine on a player
+--   blessing paladin blessing: I can only keep one of mine on a player. Which one
+--            a class gets can be chosen per class (ns.BlessingFor).
 --   default  enabled by default
 -- Ranks I haven't listed are still found: the top rank comes from the spellbook.
 local ADDON, ns = ...
@@ -530,6 +531,29 @@ function ns.Scope(fam)
   local v = ns.db and ns.db.scope and ns.db.scope[fam.key]
   if v == "me" or v == "party" or v == "raid" then return v end
   return "all"
+end
+
+-- Paladin: which blessing a class gets (per-class option).
+--   nil     automatic: my ticked blessings, in the usual order
+--   "none"  no blessing for this class
+--   key     that blessing first, ticked or not. Only if I still know it.
+ns.BLESSING_CLASSES = { "WARRIOR", "ROGUE", "HUNTER", "MAGE", "WARLOCK", "PRIEST", "DRUID", "SHAMAN", "PALADIN" }
+function ns.BlessingFor(class)
+  local v = class and ns.db and ns.db.blessingFor and ns.db.blessingFor[class]
+  if v == nil then return nil end
+  if v == "none" then return "none" end
+  local fam = ns.FAMILY_BY_KEY[v]
+  if fam and fam.blessing and fam.known then return v end
+  return nil
+end
+
+-- The blessings I know, in list order.
+function ns.KnownBlessings()
+  local out = {}
+  for _, fam in ipairs(ns.FAMILIES) do
+    if fam.blessing and fam.known then out[#out + 1] = fam end
+  end
+  return out
 end
 
 function ns.IsManaOnly(fam)
