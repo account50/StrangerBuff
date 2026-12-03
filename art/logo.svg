@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>StrangerBuff</title>
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="40%" r="75%">
+      <stop offset="0" stop-color="#2a74b4"/>
+      <stop offset="0.55" stop-color="#12395f"/>
+      <stop offset="1" stop-color="#07142a"/>
+    </radialGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff2b0"/>
+      <stop offset="0.5" stop-color="#ffc93c"/>
+      <stop offset="1" stop-color="#c47f12"/>
+    </linearGradient>
+    <linearGradient id="cloak" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#d6f1ff"/>
+      <stop offset="0.45" stop-color="#7cc8f5"/>
+      <stop offset="1" stop-color="#2f7fc4"/>
+    </linearGradient>
+    <radialGradient id="face" cx="50%" cy="40%" r="70%">
+      <stop offset="0" stop-color="#143a61"/>
+      <stop offset="1" stop-color="#061226"/>
+    </radialGradient>
+    <filter id="aura" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="26"/>
+    </filter>
+    <filter id="glow" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="20"/>
+    </filter>
+    <clipPath id="inner">
+      <rect x="44" y="44" width="936" height="936" rx="150"/>
+    </clipPath>
+  </defs>
+
+  <!-- icon tile -->
+  <rect x="16" y="16" width="992" height="992" rx="176" fill="url(#bg)"/>
+
+  <g clip-path="url(#inner)">
+    <!-- rays behind the figure -->
+    <g fill="#9fdcff" opacity="0.10">
+      <path d="M512 430 L420 -40 L604 -40 Z"/>
+      <path d="M512 430 L760 -40 L940 -40 Z"/>
+      <path d="M512 430 L84 -40 L264 -40 Z"/>
+      <path d="M512 430 L1064 120 L1064 300 Z"/>
+      <path d="M512 430 L-40 120 L-40 300 Z"/>
+      <path d="M512 430 L1064 520 L1064 700 Z"/>
+      <path d="M512 430 L-40 520 L-40 700 Z"/>
+    </g>
+
+    <!-- the buff: a glow around the stranger -->
+    <g filter="url(#aura)" fill="none" stroke="#66ccff" stroke-width="54" opacity="0.85">
+      <path d="M512 196 C650 196 706 322 694 452 C688 520 652 572 610 596 C724 628 812 730 826 1000 L198 1000 C212 730 300 628 414 596 C372 572 336 520 330 452 C318 322 374 196 512 196 Z"/>
+    </g>
+
+    <!-- hooded stranger -->
+    <path fill="url(#cloak)" d="M512 196 C650 196 706 322 694 452 C688 520 652 572 610 596 C724 628 812 730 826 1000 L198 1000 C212 730 300 628 414 596 C372 572 336 520 330 452 C318 322 374 196 512 196 Z"/>
+    <!-- fold lines on the cloak -->
+    <path fill="none" stroke="#1d5f9c" stroke-width="10" stroke-linecap="round" opacity="0.45"
+          d="M414 596 C450 630 480 640 512 640 C544 640 574 630 610 596"/>
+    <!-- face in shadow -->
+    <path fill="url(#face)" d="M512 262 C596 262 632 340 626 440 C621 520 572 572 512 572 C452 572 403 520 398 440 C392 340 428 262 512 262 Z"/>
+    <!-- who are they? -->
+    <g fill="none" stroke="#8fd8ff" stroke-width="30" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M462 392 C462 322 562 322 562 392 C562 438 512 440 512 484"/>
+    </g>
+    <circle cx="512" cy="530" r="19" fill="#8fd8ff"/>
+
+    <!-- buff arrows on the chest -->
+    <g fill="none" stroke="url(#gold)" stroke-width="38" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M416 800 L512 706 L608 800"/>
+      <path d="M416 900 L512 806 L608 900"/>
+    </g>
+  </g>
+
+  <!-- sparkles -->
+  <g filter="url(#glow)" fill="#ffd45a" opacity="0.9">
+    <path d="M770 120 L805 235 L920 270 L805 305 L770 420 L735 305 L620 270 L735 235 Z"/>
+  </g>
+  <path fill="url(#gold)" d="M770 120 L802 238 L920 270 L802 302 L770 420 L738 302 L620 270 L738 238 Z"/>
+  <path fill="url(#gold)" d="M236 300 L252 356 L308 372 L252 388 L236 444 L220 388 L164 372 L220 356 Z"/>
+  <path fill="url(#gold)" d="M870 520 L882 562 L924 574 L882 586 L870 628 L858 586 L816 574 L858 562 Z"/>
+
+  <!-- gold frame -->
+  <rect x="30" y="30" width="964" height="964" rx="162" fill="none" stroke="url(#gold)" stroke-width="28"/>
+  <rect x="50" y="50" width="924" height="924" rx="144" fill="none" stroke="#07142a" stroke-width="6" opacity="0.6"/>
+</svg>

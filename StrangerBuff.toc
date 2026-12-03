@@ -3,6 +3,7 @@
 ## Notes: Shows nearby players missing your buffs. Click a name or scroll the mouse wheel to buff them.
 ## Author: account50
 ## Version: 1.4.0
+## X-Curse-Project-ID: 1849083
 ## IconTexture: Interface\Icons\Spell_Holy_WordFortitude
 ## AddonCompartmentFunc: StrangerBuff_OnCompartmentClick
 ## SavedVariables: StrangerBuffDiag

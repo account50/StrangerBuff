@@ -1,0 +1,9 @@
+# What the release workflow (.github/workflows/release.yml) puts in the zip.
+# Dotfiles are left out automatically.
+package-as: StrangerBuff
+
+ignore:
+  - art
+  - dist
+  - install.sh
+  - package.sh

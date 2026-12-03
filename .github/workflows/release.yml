@@ -1,0 +1,67 @@
+name: Release
+
+# Publishes StrangerBuff to CurseForge when the version in StrangerBuff.toc changes.
+#
+#   push to main    -> "tag" job: if there is no tag v<version> yet, create it
+#                      and start this workflow again on that tag.
+#   run on a tag    -> "package" job: build the zip and upload it.
+#
+# So a push that doesn't change "## Version:" publishes nothing.
+#
+# Needs: a repository secret CF_API_KEY (a CurseForge API token), and the
+# CurseForge project ID in StrangerBuff.toc as "## X-Curse-Project-ID:".
+# What goes into the zip is set in .pkgmeta.
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    name: Tag a new version
+    if: github.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # create the tag
+      actions: write    # start the package run on it
+    steps:
+      - uses: actions/checkout@v7
+      - name: Tag v<version> if it is new
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(sed -n 's/^## Version: *//p' StrangerBuff.toc | tr -d '\r' | head -n 1)"
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+(\.[0-9]+)*$'; then
+            echo "::error::No usable version in StrangerBuff.toc (got '$version')"
+            exit 1
+          fi
+          tag="v$version"
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then
+            echo "Version $version is already tagged. Nothing to publish."
+            exit 0
+          fi
+          echo "New version $version: creating tag $tag at $GITHUB_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA" >/dev/null
+          # A tag made with the workflow's own token doesn't start a run by
+          # itself, so start the package run on the tag explicitly.
+          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref "$tag"
+
+  package:
+    name: Package and upload
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0   # full history: the changelog lists commits since the last tag
+      - uses: BigWigsMods/packager@v2
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_KEY }}
