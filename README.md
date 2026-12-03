@@ -4,6 +4,8 @@ A World of Warcraft: Forever addon for buffing the players around you, not only 
 
 It shows a small box listing nearby friendly players who are missing one of your buffs. Click a name, or scroll the mouse wheel, and they get the buff. It also keeps track of your own buffs and reminders on a **[Me]** row.
 
+![The StrangerBuff options window, and the box listing four nearby players who need a buff](art/screenshot.png)
+
 - Built for WoW Forever, client 1.60.x, interface 16001.
 - Standalone: no other addons or libraries needed.
 - Works for every class. The buff list comes from your spellbook and your bags, and includes profession tracking such as Find Herbs.
