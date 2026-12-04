@@ -23,6 +23,12 @@ local state = {
   itemTry = {},     -- [family key] = { t =, n = } last time I used that item from here
   tracking = nil,   -- family key of the tracking I last saw myself cast (cleared on death)
   oom = false,
+  hiddenUnit = nil, -- a unit whose buffs the game withheld during this refresh
+  snapped = 0,      -- how many units had their buffs looked at during this refresh
+  hiding = false,   -- was anything withheld on the last refresh?
+  hidingSince = nil,-- when that started
+  memo = {},        -- [key .. ":" .. famKey] = { mine =, exp = }: buffs I cast or saw (see "Memory")
+  fails = {},       -- [key .. ":" .. famKey] = failed casts in a row while buffs are hidden
   inCombat = false,
   list = {},
   status = "",
@@ -131,21 +137,79 @@ local function IsMine(src)
   return IsTrue(UnitIsUnit, src, "player")
 end
 
--- One pass over the unit's buffs by index. nil if the client blocks it.
+-- In combat, and for the whole of a PvP match, the game withholds buff data
+-- from addons. Seen on Forever in Warsong Gulch (2026-12-03), out of combat:
+-- ShouldAurasBeSecret() is true, the PvPMatch restriction is on, and
+-- GetAuraDataByIndex raises "Auras cannot be accessed when secret while
+-- tainted" for every unit, me included. Asking for a buff by name answers
+-- "nothing" whether or not the player has it. So "I can't see it" must never
+-- be read as "they don't have it".
+local function AurasRestricted()
+  return Bool(Call(C_Secrets and C_Secrets.ShouldAurasBeSecret)) == true
+end
+ns.AurasRestricted = AurasRestricted
+
+-- Would the game hide this buff from me right now? A few spells are never
+-- hidden. True unless the client says so for every rank and group version.
+local hideCache, hideCacheAt = {}, -1000
+local function FamilyHidden(fam)
+  local now = GetTime()
+  if now - hideCacheAt > 1 then hideCache, hideCacheAt = {}, now end
+  local v = hideCache[fam]
+  if v ~= nil then return v end
+  v = true
+  local f = C_Secrets and C_Secrets.ShouldSpellAuraBeSecret
+  if type(f) == "function" then
+    local n, clear = 0, true
+    local function check(id)
+      if type(id) ~= "number" then return end
+      n = n + 1
+      local ok, r = pcall(f, id)
+      if not ok or IsSecret(r) or r ~= false then clear = false end
+    end
+    for _, id in ipairs(fam.ids or {}) do check(id) end
+    for _, id in ipairs(fam.group or {}) do check(id) end
+    for _, r in ipairs(fam.known or {}) do check(r.id) end
+    v = not (clear and n > 0)
+  end
+  hideCache[fam] = v
+  return v
+end
+ns.FamilyHidden = FamilyHidden
+
+-- One pass over the unit's buffs by index.
+-- Returns set, hidden:
+--   set     [buff name] = { mine =, aura = } for every buff I can read, or nil
+--           when this client has no by-index lookup
+--   hidden  the game withheld at least one buff, so a name missing from the
+--           set proves nothing
 local function Snapshot(unit)
   local f = C_UnitAuras and C_UnitAuras.GetAuraDataByIndex
-  if type(f) ~= "function" then return nil end
-  local set = {}
+  if type(f) ~= "function" then
+    local r = AurasRestricted()
+    state.snapped = state.snapped + 1
+    if r then state.hiddenUnit = unit end
+    return nil, r
+  end
+  local set, hidden = {}, false
   for i = 1, 40 do
     local ok, a = pcall(f, unit, i, "HELPFUL")
-    if not ok or IsSecret(a) then return nil end
+    if not ok or IsSecret(a) then hidden = true break end
     if a == nil then break end
+    if type(a) ~= "table" then hidden = true break end
     local n = a.name
-    if IsSecret(n) or type(n) ~= "string" then return nil end
-    local mine = IsMine(a.sourceUnit)
-    set[n] = { mine = (set[n] and set[n].mine) or mine, aura = a }
+    if IsSecret(n) or type(n) ~= "string" then
+      hidden = true
+    else
+      local mine = IsMine(a.sourceUnit)
+      set[n] = { mine = (set[n] and set[n].mine) or mine, aura = a }
+    end
   end
-  return set
+  -- An empty list while the client says buffs are restricted proves nothing.
+  if not hidden and next(set) == nil and AurasRestricted() then hidden = true end
+  state.snapped = state.snapped + 1
+  if hidden then state.hiddenUnit = unit end
+  return set, hidden
 end
 
 -- Temporary weapon enchant (shaman imbues): not an aura, and only readable for me.
@@ -208,7 +272,7 @@ end
 ns.ActiveTracking = ActiveTracking
 
 -- present (true/false/nil), mine (bool), aura data (when present)
-local function HasFamily(unit, fam, snap)
+local function HasFamily(unit, fam, snap, hidden)
   if fam.weapon then
     local has, left = WeaponEnchant(fam.slot)
     if has == nil then return nil, false end
@@ -233,21 +297,104 @@ local function HasFamily(unit, fam, snap)
       local hit = snap[names[i]]
       if hit then return true, hit.mine, hit.aura end
     end
-    return false, false
+    if not hidden then return false, false end
   end
+  -- Some of this player's buffs are hidden from me (or there is no list at
+  -- all). Asking by name: a "yes" can be trusted. A "no" can't while buffs are
+  -- hidden, because that is also the answer for a hidden buff they do have.
   local f = C_UnitAuras and C_UnitAuras.GetAuraDataBySpellName
-  if type(f) ~= "function" then return nil, false end
-  local unknown = false
-  for i = 1, #names do
-    local ok, a = pcall(f, unit, names[i], "HELPFUL")
-    if not ok or IsSecret(a) then
-      unknown = true
-    elseif a then
-      return true, IsMine(a.sourceUnit), a
+  local unknown = type(f) ~= "function"
+  if not unknown then
+    for i = 1, #names do
+      local ok, a = pcall(f, unit, names[i], "HELPFUL")
+      if not ok or IsSecret(a) then
+        unknown = true
+      elseif type(a) == "table" and not IsSecret(a.name) then
+        return true, IsMine(a.sourceUnit), a
+      end
     end
   end
-  if unknown then return nil, false end
+  if hidden or unknown then return nil, false end
   return false, false
+end
+
+-------------------------------------------------------------------------------
+-- Memory. Where the game hides buffs outside combat (a battleground or arena
+-- match), the addon can't look, so it goes by what it knows: buffs I cast, and
+-- buffs it saw on a player while they could still be read. A remembered buff
+-- counts until it should have run out or the player dies. Anyone not remembered
+-- is offered the buff once.
+-------------------------------------------------------------------------------
+local BLIND_AFTER = 2 -- seconds buffs must stay hidden first (a blip after combat doesn't count)
+
+-- How long each buff lasts, for buffs I can't watch. Learned from the real buff
+-- whenever it can be read (saved per character); these are the Classic values.
+-- Not listed: no time limit (aspects, paladin auras...), kept until death.
+local DEFAULT_DUR = {
+  fort = 1800, spirit = 1800, shadow = 600, fearward = 600, innerfire = 600, shadowguard = 600, touchweak = 120,
+  motw = 1800, thorns = 600, omen = 600, ai = 1800, magearmor = 1800, icearmor = 1800, frostarmor = 1800,
+  amplify = 600, dampen = 600, lshield = 600, wshield = 600, waterbreath = 600, waterwalk = 600,
+  demonarmor = 1800, demonskin = 1800, unendingbreath = 600, detectinvis = 600, trueshot = 1800, battleshout = 120,
+  kings = 300, wisdom = 300, might = 300, light = 300, sanc = 300, salv = 300, rfury = 1800,
+}
+local function FamilyDuration(fam)
+  local d = ns.db and ns.db.dur and ns.db.dur[fam.key]
+  if type(d) == "number" and d > 0 then return d end
+  return DEFAULT_DUR[fam.key] or (fam.excl == "seal" and 30) or 0
+end
+ns.FamilyDuration = FamilyDuration
+
+-- exp: when it runs out (GetTime), nil for no time limit.
+-- fixed: a plain "leave them alone until then", not a buff's own lifetime.
+local function Remember(key, fam, mine, exp, fixed)
+  if not key then return end
+  local k = key .. ":" .. fam.key
+  local m = state.memo[k]
+  if not m then m = {} state.memo[k] = m end
+  m.mine, m.exp, m.fixed = mine and true or false, exp, fixed or nil
+end
+-- seconds: leave them alone that long; without it, for as long as the buff lasts.
+local function RememberCast(key, fam, mine, seconds)
+  local d = seconds or FamilyDuration(fam)
+  Remember(key, fam, mine, d > 0 and (GetTime() + d) or nil, seconds ~= nil)
+end
+local function Recall(key, fam)
+  local k = key .. ":" .. fam.key
+  local m = state.memo[k]
+  if not m then return nil end
+  if m.exp then
+    -- Offer it again a little early, like a buff seen running out (same option).
+    local early = m.fixed and 0 or FamilyDuration(fam) * (ns.db.refreshPct or 0) / 100
+    if GetTime() >= m.exp - early then state.memo[k] = nil return nil end
+  end
+  return m
+end
+local function ForgetBuff(key, fam)
+  if key then state.memo[key .. ":" .. fam.key] = nil end
+end
+-- Death takes every buff with it.
+local function Forget(key)
+  if not key then return end
+  local prefix = key .. ":"
+  for k in pairs(state.memo) do
+    if k:sub(1, #prefix) == prefix then state.memo[k] = nil end
+  end
+end
+ns.Recall, ns.Forget = Recall, Forget
+
+-- A buff I can read: note how long it lasts, and remember that they have it.
+local function Observe(key, fam, has, mine, aura)
+  if not has then ForgetBuff(key, fam) return end
+  local exp
+  if type(aura) == "table" then
+    local d, e, n = aura.duration, aura.expirationTime, aura.name
+    if not IsSecret(d) and not IsSecret(e) and type(d) == "number" and type(e) == "number" and d > 0 and e > 0 then
+      exp = e
+      -- The single-target spell only: group versions last longer.
+      if ns.db.dur and not fam.itemID and not IsSecret(n) and n == ns.FamilyName(fam) then ns.db.dur[fam.key] = d end
+    end
+  end
+  Remember(key, fam, mine, exp)
 end
 
 -- Is this buff in its last few percent (option, default 10%)?
@@ -305,17 +452,38 @@ end
 -- Returns { key =, missing = { {fam=, spell=, refresh=}... } } or nil, reason
 function ns.Evaluate(unit)
   local why = Ineligible(unit)
-  if why then return nil, why end
+  if why then
+    if why == "dead" then Forget(UnitKey(unit)) Forget(NameKey(unit)) end
+    return nil, why
+  end
   local key = UnitKey(unit)
   if not key then return nil, "unknown identity" end
   local now = GetTime()
   if (state.skipUntil[key] or 0) > now then return nil, "recently failed" end
 
   local isSelf = IsTrue(UnitIsUnit, unit, "player")
-  local snap = Snapshot(unit)
+  local snap, hidden = Snapshot(unit)
   local mana = IsManaUser(unit)
   local missing = {}
-  local unreadable = false
+  local unreadable = false -- a buff I couldn't check: it is left alone, never offered
+
+  -- Buffs have been hidden for a while (a PvP match): go by memory instead.
+  local blind = hidden and state.hidingSince ~= nil and (now - state.hidingSince) >= BLIND_AFTER
+  -- Does the unit have this buff? Like HasFamily, with memory behind it.
+  local function check(fam)
+    local has, mine, aura = HasFamily(unit, fam, snap, hidden)
+    if fam.weapon or fam.kind then return has, mine, aura end -- not buffs: nothing to remember
+    if has ~= nil then
+      Observe(key, fam, has, mine, aura)
+      return has, mine, aura
+    end
+    if not blind then return nil, false end
+    -- Items (food, flasks) are never used on a guess.
+    if fam.itemID then return true, false end
+    local m = Recall(key, fam)
+    if m then return true, m.mine end
+    return false, false
+  end
 
   -- Is this unit someone the buff is meant for (per-buff option)? I always am.
   local relation, relationKnown = nil, false
@@ -376,7 +544,7 @@ function ns.Evaluate(unit)
     end
     for _, m in ipairs(set) do
       if (not m.self) or isSelf then
-        local has, _, aura = HasFamily(unit, m, snap)
+        local has, _, aura = check(m)
         if has == nil then unreadable = true return end
         -- Stances and forms are strict: being in one I didn't tick doesn't count.
         if has and m.kind == "form" and not ns.IsEnabled(m) then has = false end
@@ -404,20 +572,29 @@ function ns.Evaluate(unit)
       if not setsDone[fam.excl] then
         setsDone[fam.excl] = true
         evalSet(ns.EXCL[fam.excl])
-        if unreadable then return nil, "unreadable" end
       end
     elseif ns.IsEnabled(fam) and applies(fam) then
-      local has, _, aura = HasFamily(unit, fam, snap)
-      if has == nil then return nil, "unreadable" end
-      if has then state.itemTry[fam.key] = nil end
-      if not justCast(fam) then
-        if not has then
-          offer(fam)
-        elseif Expiring(aura) then
-          offer(fam, true, aura)
+      local has, _, aura = check(fam)
+      if has == nil then
+        unreadable = true
+      else
+        if has then state.itemTry[fam.key] = nil end
+        if not justCast(fam) then
+          if not has then
+            offer(fam)
+          elseif Expiring(aura) then
+            offer(fam, true, aura)
+          end
         end
       end
     end
+  end
+
+  -- Nothing to offer, and at least one buff couldn't be checked: say so rather
+  -- than "has everything".
+  local function result()
+    if #missing == 0 and unreadable then return nil, "unreadable" end
+    return { key = key, missing = missing }
   end
 
   -- Blessings: I can only keep one of mine on a player, and never overwrite
@@ -425,7 +602,7 @@ function ns.Evaluate(unit)
   local okC, _, class = pcall(UnitClass, unit)
   if not okC or IsSecret(class) or type(class) ~= "string" then class = nil end
   local pickKey = ns.BlessingFor(class) -- per-class option: nil (automatic), "none" or a blessing
-  if pickKey == "none" then return { key = key, missing = missing } end
+  if pickKey == "none" then return result() end
   -- The blessing chosen for their class goes first, ticked or not, and the
   -- "only mana users" rule doesn't apply to it: the choice was explicit.
   local pick = pickKey and ns.FAMILY_BY_KEY[pickKey]
@@ -437,8 +614,9 @@ function ns.Evaluate(unit)
   end
   local cast, done, candidate, renew, renewAura = false, false, nil, nil, nil
   for _, fam in ipairs(seq) do
-    local has, mine, aura = HasFamily(unit, fam, snap)
-    if has == nil then return nil, "unreadable" end
+    local has, mine, aura = check(fam)
+    -- One per player needs the whole picture: can't see one, offer none.
+    if has == nil then unreadable = true return result() end
     if justCast(fam) then cast = true end
     if has and (mine or state.myBlessing[key] == fam.key) then
       -- My blessing is on them: done, unless it is about to run out.
@@ -460,7 +638,7 @@ function ns.Evaluate(unit)
     end
   end
 
-  return { key = key, missing = missing }
+  return result()
 end
 
 function ns.InRange(spell, unit)
@@ -512,7 +690,7 @@ end
 ns.FindUnitByKey = FindUnitByKey
 
 function ns.BuildList()
-  local list, byKey, unreadable, seenAny = {}, {}, 0, 0
+  local list, byKey, unreadable = {}, {}, 0
   local considered = {} -- keys (GUID and name) already looked at through another token
   local now = GetTime()
 
@@ -523,7 +701,6 @@ function ns.BuildList()
     considered[info.key] = true
     local nk = NameKey(unit)
     if nk then considered[nk] = true end
-    seenAny = seenAny + 1
     if #info.missing == 0 then return end
     if byKey[info.key] then
       if isTarget then byKey[info.key].isTarget = true end
@@ -556,7 +733,10 @@ function ns.BuildList()
   -- not they have a nameplate up.
   for _, e in ipairs(Roster().units) do
     local u = e.unit
-    if IsTrue(UnitExists, u) and IsTrue(UnitIsVisible, u) then
+    if IsTrue(UnitExists, u) and IsTrue(UnitIsDeadOrGhost, u) then
+      -- Died somewhere out of sight: their buffs are gone.
+      Forget(UnitKey(u)) Forget(NameKey(u))
+    elseif IsTrue(UnitExists, u) and IsTrue(UnitIsVisible, u) then
       local k, nk = UnitKey(u), NameKey(u)
       if not ((k and considered[k]) or (nk and considered[nk])) then consider(u, false) end
     end
@@ -575,8 +755,12 @@ function ns.BuildList()
     status = "You don't know any buffs StrangerBuff handles"
   elseif #list > 0 then
     status = nil
-  elseif unreadable > 0 and seenAny == 0 then
-    status = "The game is hiding buffs here"
+  elseif unreadable > 0 then
+    local okI, _, instType = pcall(IsInInstance)
+    local pvp = okI and not IsSecret(instType) and (instType == "pvp" or instType == "arena")
+    status = pvp and "Buffs are hidden during PvP matches" or "The game is hiding buffs here"
+  elseif state.hiding then
+    status = "Nobody needs buffs (from memory)"
   else
     status = "Nobody nearby needs your buffs"
   end
@@ -933,6 +1117,17 @@ ns.On("UNIT_SPELLCAST_SUCCEEDED", function(_, unit, _, spellID)
   if not (a and fam and fam == a.fam and GetTime() - a.t < 10) then return end
   if reach.pending and reach.pending.key == a.key then reach.pending.hit = true end
   state.justCast[a.key .. ":" .. fam.key] = GetTime() + CAST_GRACE
+  state.fails[a.key .. ":" .. fam.key] = nil
+  if not fam.weapon and not fam.kind and not fam.itemID then
+    if fam.blessing then
+      -- One of my blessings per player: this one replaced any other of mine.
+      for _, b in ipairs(ns.FAMILIES) do
+        local m = b.blessing and b ~= fam and state.memo[a.key .. ":" .. b.key]
+        if m and m.mine then ForgetBuff(a.key, b) end
+      end
+    end
+    RememberCast(a.key, fam, true)
+  end
   if fam.blessing then state.myBlessing[a.key] = fam.key end
   ns.Log("buffed " .. a.name .. " with " .. ns.FamilyName(fam))
   state.attempt = nil
@@ -946,12 +1141,39 @@ for _, g in ipairs({ "SPELL_FAILED_NOT_READY", "ERR_SPELL_COOLDOWN", "ERR_ABILIT
   if type(_G[g]) == "string" then NOT_A_FAILURE[_G[g]] = true end
 end
 
+-- "A more powerful spell is already active": they have a stronger one from someone else.
+local BOUNCED = type(SPELL_FAILED_AURA_BOUNCED) == "string" and SPELL_FAILED_AURA_BOUNCED or nil
+local lastFail = nil -- the attempt that just failed: its reason can arrive as a second event
+
 local function Failed(reason)
+  local plain = type(reason) == "string" and not IsSecret(reason)
+  local bounced = false
+  if plain and BOUNCED and reason == BOUNCED then
+    local f = state.attempt or lastFail
+    if f and GetTime() - f.t < 3 then
+      bounced = true
+      RememberCast(f.key, f.fam, false, 300)
+      state.fails[f.key .. ":" .. f.fam.key] = nil
+      ns.Log(f.name .. " already has a stronger " .. ns.FamilyName(f.fam) .. "; leaving it for 5 minutes")
+    end
+  end
   local a = state.attempt
   if not a or GetTime() - a.t > 2 then return end
-  if type(reason) == "string" and not IsSecret(reason) and NOT_A_FAILURE[reason] then return end
+  if plain and NOT_A_FAILURE[reason] then return end
   state.skipUntil[a.key] = GetTime() + SKIP_AFTER_FAIL
   ns.Log("failed on " .. a.name .. ": " .. ns.S(reason) .. " (skipping " .. SKIP_AFTER_FAIL .. "s)")
+  if state.hiding and not bounced then
+    -- Can't see why it keeps failing (too low level, already buffed...): after
+    -- two in a row, stop offering it to them for a couple of minutes.
+    local k = a.key .. ":" .. a.fam.key
+    state.fails[k] = (state.fails[k] or 0) + 1
+    if state.fails[k] >= 2 then
+      state.fails[k] = nil
+      RememberCast(a.key, a.fam, false, 120)
+      ns.Log("leaving " .. ns.FamilyName(a.fam) .. " on " .. a.name .. " for 2 minutes")
+    end
+  end
+  lastFail = a
   state.attempt = nil
   ns.MarkDirty()
 end
@@ -977,8 +1199,23 @@ local function Refresh()
     ns.ScanBags()
     ns.RebuildKnown()
   end
+  state.hiddenUnit, state.snapped = nil, 0
   local list, status = ns.BuildList()
   state.list, state.status = list, status
+  -- Did the game start or stop hiding buffs? (Only a refresh that looked at
+  -- someone can tell.) Keep a record for Diagnostics.
+  local hiding = state.hiding
+  if state.snapped > 0 then hiding = state.hiddenUnit ~= nil end
+  if hiding ~= state.hiding then
+    state.hiding = hiding
+    state.hidingSince = hiding and GetTime() or nil
+    if ns.LogSecrecy then ns.LogSecrecy(hiding, state.hiddenUnit) end
+    dirty = true
+  elseif hiding and not state.blindTold and GetTime() - (state.hidingSince or 0) >= BLIND_AFTER then
+    state.blindTold = true
+    ns.Print("the game is hiding buffs here, so I'm going by memory: everyone is offered each buff once, then again when it should have run out or they have died.")
+    dirty = true
+  end
   -- Only take the wheel when scrolling could actually buff someone.
   local anyInRange = false
   for _, e in ipairs(list) do
@@ -1024,7 +1261,15 @@ ns.On("UNIT_AURA", function(_, unit)
 end)
 local function GroupChanged() roster.dirty = true dirty = true end
 ns.On("GROUP_ROSTER_UPDATE", GroupChanged)
-ns.On("PLAYER_ENTERING_WORLD", GroupChanged)
+ns.On("PLAYER_ENTERING_WORLD", function()
+  GroupChanged()
+  state.blindTold = nil -- say it again in the next place that hides buffs
+  -- Drop what has run out, so the memory doesn't grow all session.
+  local now = GetTime()
+  for k, m in pairs(state.memo) do
+    if m.exp and now >= m.exp then state.memo[k] = nil end
+  end
+end)
 ns.On("PLAYER_UPDATE_RESTING", function() dirty = true end)
 ns.On("UNIT_POWER_UPDATE", function(_, unit) if unit == "player" and state.oom then dirty = true end end)
 
@@ -1041,7 +1286,11 @@ ns.On("UPDATE_SHAPESHIFT_FORMS", function() dirty = true end)
 ns.On("UNIT_INVENTORY_CHANGED", function(_, unit) if unit == "player" then dirty = true end end)
 ns.On("PLAYER_MOUNT_DISPLAY_CHANGED", function() dirty = true end)
 ns.On("MINIMAP_UPDATE_TRACKING", function() dirty = true end)
-ns.On("PLAYER_DEAD", function() state.tracking = nil dirty = true end) -- tracking drops on death
+ns.On("PLAYER_DEAD", function()
+  state.tracking = nil -- tracking drops on death
+  Forget(UnitKey("player")) Forget(NameKey("player")) -- and so do my buffs
+  dirty = true
+end)
 ns.On("PLAYER_ALIVE", function() dirty = true end)
 ns.On("PLAYER_UNGHOST", function() dirty = true end)
 ns.On("SPELLS_CHANGED", Rescan)

@@ -49,19 +49,59 @@ local function ShowCopy(titleText, text)
   copyFrame:Show()
 end
 
+-- How many buffs the client lists under a filter ("HELPFUL|PLAYER" = cast by me).
+local function CountAuras(unit, filter)
+  local f = C_UnitAuras and C_UnitAuras.GetAuraDataByIndex
+  if type(f) ~= "function" then return "n/a" end
+  local n = 0
+  for i = 1, 40 do
+    local ok, a = pcall(f, unit, i, filter)
+    if not ok then return n .. "+ERR" end
+    if ns.IsSecret(a) then return n .. "+secret" end
+    if a == nil then break end
+    n = n + 1
+  end
+  return tostring(n)
+end
+
 local function ReadByIndex(unit)
   local f = C_UnitAuras and C_UnitAuras.GetAuraDataByIndex
   if type(f) ~= "function" then return "n/a" end
-  local names = {}
+  local names, hidden = {}, 0
   for i = 1, 40 do
     local ok, a = pcall(f, unit, i, "HELPFUL")
     if not ok then return "ERROR at " .. i .. ": " .. S(a) end
     if ns.IsSecret(a) then return "secret" end
     if a == nil then break end
-    names[#names + 1] = (ns.IsSecret(a.name) and "<secret>" or S(a.name)) .. "@" .. (ns.IsSecret(a.sourceUnit) and "<secret>" or S(a.sourceUnit))
+    if type(a) ~= "table" then return "odd value at " .. i .. ": " .. type(a) end
+    if ns.IsSecret(a.name) then
+      -- Hidden by the game. Show the few fields it still gives out.
+      hidden = hidden + 1
+      names[#names + 1] = ("<hidden>#%s(id=%s src=%s byPlayer=%s dur=%s)"):format(S(a.auraInstanceID), S(a.spellId), S(a.sourceUnit),
+        S(a.isFromPlayerOrPlayerPet), S(a.duration))
+    else
+      names[#names + 1] = S(a.name) .. "@" .. (ns.IsSecret(a.sourceUnit) and "<secret>" or S(a.sourceUnit))
+    end
   end
   if #names == 0 then return "ok, no buffs" end
-  return "ok: " .. table.concat(names, ", ")
+  return (hidden > 0 and (hidden .. " of " .. #names .. " hidden; cast by me: " .. CountAuras(unit, "HELPFUL|PLAYER") .. ": ") or "ok: ")
+    .. table.concat(names, ", ")
+end
+
+-- Which addon restrictions are on (combat, encounter, PvP match...): 0 off, 1 starting, 2 on.
+local function Restrictions()
+  local T, R = Enum and Enum.AddOnRestrictionType, C_RestrictedActions
+  if not (type(T) == "table" and R and type(R.GetAddOnRestrictionState) == "function") then return "n/a" end
+  local parts = {}
+  for name, v in pairs(T) do parts[#parts + 1] = S(name) .. "=" .. Q(R.GetAddOnRestrictionState, v) end
+  table.sort(parts)
+  return table.concat(parts, " ")
+end
+
+local function Where()
+  local okI, inInst, instType = pcall(IsInInstance)
+  return "instance=" .. (okI and (S(inInst) .. "/" .. S(instType)) or "ERR")
+    .. " aurasSecret=" .. Q(C_Secrets and C_Secrets.ShouldAurasBeSecret) .. " restrictions: " .. Restrictions()
 end
 
 local function UnitLine(unit)
@@ -75,6 +115,33 @@ end
 
 local function CVar(name) return Q((C_CVar and C_CVar.GetCVar) or GetCVar, name) end
 
+-- Called when the game starts or stops hiding buffs (combat ends are not seen:
+-- the box is paused then). Keeps one sample for the Diagnostics report, so what
+-- a battleground does can be read afterwards.
+function ns.LogSecrecy(hiding, unit)
+  if not hiding then
+    ns.Log("buffs are readable again. " .. Where())
+    return
+  end
+  ns.Log("the game is hiding buffs. " .. Where())
+  local d = ns.diag
+  if not d then return end
+  local rep = { date("%Y-%m-%d %H:%M:%S") .. " " .. Q(GetRealZoneText) .. " " .. Where() }
+  if type(unit) == "string" then
+    rep[#rep + 1] = unit .. ": " .. UnitLine(unit)
+    rep[#rep + 1] = "    auras: " .. ReadByIndex(unit)
+  end
+  rep[#rep + 1] = "me: auras: " .. ReadByIndex("player")
+  local parts = {}
+  for _, fam in ipairs(ns.known or {}) do
+    if not fam.dynamic and not fam.kind and not fam.weapon and ns.IsEnabled(fam) then
+      parts[#parts + 1] = ns.FamilyName(fam) .. "=" .. (ns.FamilyHidden(fam) and "hidden" or "readable")
+    end
+  end
+  rep[#rep + 1] = "my ticked buffs: " .. (#parts > 0 and table.concat(parts, ", ") or "none")
+  d.hidden, d.hiddenCount = rep, (d.hiddenCount or 0) + 1
+end
+
 function ns.ShowDiagnostics()
   local L = {}
   local function add(s) L[#L + 1] = s end
@@ -84,7 +151,21 @@ function ns.ShowDiagnostics()
   local okI, inInst, instType = pcall(IsInInstance)
   add("where: " .. Q(GetRealZoneText) .. " / " .. Q(GetSubZoneText) .. " instance=" .. (okI and (S(inInst) .. "/" .. S(instType)) or "ERR")
     .. " resting=" .. Q(IsResting) .. " combat=" .. S(InCombatLockdown()))
-  add("secrecy: aurasSecret=" .. Q(C_Secrets and C_Secrets.ShouldAurasBeSecret))
+  add("secrecy: aurasSecret=" .. Q(C_Secrets and C_Secrets.ShouldAurasBeSecret) .. " restrictions: " .. Restrictions())
+  do
+    local n, mine = 0, 0
+    for _, m in pairs(ns.state.memo) do n = n + 1 if m.mine then mine = mine + 1 end end
+    add(("-- hidden buffs: hiding now=%s for %s s; remembered buffs: %d (%d cast by me)"):format(S(ns.state.hiding),
+      ns.state.hidingSince and tostring(math.floor(GetTime() - ns.state.hidingSince)) or "-", n, mine))
+    local learned = {}
+    for k, d in pairs(ns.db.dur or {}) do learned[#learned + 1] = k .. "=" .. S(d) end
+    table.sort(learned)
+    add("   buff durations learned: " .. (#learned > 0 and table.concat(learned, ", ") or "none yet"))
+  end
+  if ns.diag.hidden then
+    add("-- last time the game hid buffs (" .. S(ns.diag.hiddenCount) .. " time(s) so far):")
+    for _, line in ipairs(ns.diag.hidden) do add("  " .. line) end
+  end
   add("cvars: friendlyPlayerPlates=" .. CVar("nameplateShowFriendlyPlayers") .. " showFriends=" .. CVar("nameplateShowFriends")
     .. " showAll=" .. CVar("nameplateShowAll") .. " maxDistance=" .. CVar("nameplateMaxDistance")
     .. " ActionButtonUseKeyDown=" .. CVar("ActionButtonUseKeyDown"))
@@ -96,9 +177,9 @@ function ns.ShowDiagnostics()
   for _, fam in ipairs(known) do
     local ids = {}
     for _, r in ipairs(fam.known) do ids[#ids + 1] = tostring(r.id) end
-    add(("  %s: ranks %s, cast #%s, enabled=%s%s%s%s"):format(ns.FamilyName(fam), table.concat(ids, ","), S(fam.top),
+    add(("  %s: ranks %s, cast #%s, enabled=%s%s%s%s, hiddenNow=%s"):format(ns.FamilyName(fam), table.concat(ids, ","), S(fam.top),
       S(ns.IsEnabled(fam)), fam.self and ", self only" or (", for=" .. ns.Scope(fam)), fam.excl and (", set=" .. fam.excl) or "",
-      fam.manaOnly and (", manaOnly=" .. S(ns.IsManaOnly(fam))) or ""))
+      fam.manaOnly and (", manaOnly=" .. S(ns.IsManaOnly(fam))) or "", S(ns.FamilyHidden(fam))))
   end
 
   -- Paladin: the blessing chosen for each class (saved value, and what it resolves to).

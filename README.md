@@ -160,10 +160,24 @@ Measured on this client: a cast aimed at your target or at the player under your
 - Skips PvP-flagged players while you are not flagged yourself, so you don't get flagged by accident (option). Once you're flagged too, they're buffed like anyone else.
 - Out of mana: nothing is cast, and one quiet chat line tells you.
 - In combat the box pauses and every button is cleared. The game hides buff data from addons in combat. Everything resumes when combat ends.
+- Where the game hides buffs outside combat too (a battleground or arena match), the addon goes by memory instead of treating everyone as unbuffed. See "Battlegrounds" below.
+
+## Battlegrounds
+
+In a battleground or arena match the game hides buffs from addons for the whole match, not only in combat. The addon notices, tells you once in chat, and switches to memory:
+
+- A buff you cast is remembered until it should have run out, or until that player dies. You're offered it again then.
+- A buff the addon saw on someone before the buffs were hidden is remembered the same way.
+- Anyone else is offered each of your ticked buffs once. That includes you, on your [Me] row.
+- If the game answers that the player already has a stronger buff, they're left alone for 5 minutes. After two failed casts in a row on the same player, that buff is left for 2 minutes.
+- Food, flasks and elixirs are never used on a guess.
+
+How long each buff lasts is learned from the real buff whenever it can be seen, and saved per character.
 
 ## Limitations
 
 - **Out of combat only.** The game hides buff data from addons during combat, so the box pauses.
+- **In battlegrounds it works from memory.** It can't see buffs other players cast there, so it may offer a buff to someone who already has it from another player.
 - **Friendly nameplates must be on to see strangers.** That is the only way an addon can see who is nearby outside your own party or raid.
 - **Buffing from the box changes your target for a moment.** Forever gives addons no other way to reach a player who isn't your target or under your cursor. With the default setting you're returned to your previous target.
 - **English client only for items.** Food, flasks, elixirs and poisons are recognised by English names and tooltip text.
@@ -171,7 +185,7 @@ Measured on this client: a cast aimed at your target or at the player under your
 
 ## Troubleshooting
 
-Options > **Diagnostics** opens a copyable report: what the client lets the addon see, which buffs it found for your character, who is listed and why, and recent activity. It's also saved to `WTF/Account/<account>/SavedVariables/StrangerBuff.lua` on `/reload`.
+Options > **Diagnostics** opens a copyable report: what the client lets the addon see, which buffs it found for your character, who is listed and why, and recent activity. It's also saved to `WTF/Account/<account>/SavedVariables/StrangerBuff.lua` on `/reload`. The report includes what the addon saw the last time the game hid buffs, for example in a battleground.
 
 To see Lua errors, type `/console scriptErrors 1` in game.
 
