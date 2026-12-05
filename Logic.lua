@@ -124,7 +124,9 @@ local function Ineligible(unit)
   if IsTrue(UnitIsDeadOrGhost, unit) then return "dead" end
   local conn = Call(UnitIsConnected, unit)
   if conn == false then return "offline" end
-  if ns.db.skipPvP and IsTrue(UnitIsPVP, unit) and not IsTrue(UnitIsPVP, "player") then return "pvp" end
+  -- Only when I know I'm not flagged. If the game won't say (it can hide my own
+  -- flag), skipping would silently drop every flagged player, so don't.
+  if ns.db.skipPvP and IsTrue(UnitIsPVP, unit) and Call(UnitIsPVP, "player") == false then return "pvp" end
   return nil
 end
 ns.Ineligible = Ineligible
@@ -148,6 +150,25 @@ local function AurasRestricted()
   return Bool(Call(C_Secrets and C_Secrets.ShouldAurasBeSecret)) == true
 end
 ns.AurasRestricted = AurasRestricted
+
+-- Am I in a battleground or arena, and has the match started? Buffs can still
+-- be read in the preparation phase; the game hides them from the moment the
+-- match is under way (state 3, "engaged", or later) until I leave.
+-- Returns inPvP, matchActive. Asked a lot, so the answer is kept for a moment.
+local pvpAt, pvpIn, pvpActive = -1000, false, false
+local function PvPState()
+  local now = GetTime()
+  if now - pvpAt < 0.5 and now >= pvpAt then return pvpIn, pvpActive end
+  pvpAt, pvpIn, pvpActive = now, false, false
+  local okI, _, instType = pcall(IsInInstance)
+  if okI and not IsSecret(instType) and (instType == "pvp" or instType == "arena") then
+    pvpIn = true
+    local s = Call(C_PvP and C_PvP.GetActiveMatchState)
+    pvpActive = type(s) == "number" and s >= 3
+  end
+  return pvpIn, pvpActive
+end
+ns.PvPState = PvPState
 
 -- Would the game hide this buff from me right now? A few spells are never
 -- hidden. True unless the client says so for every rank and group version.
@@ -212,8 +233,35 @@ local function Snapshot(unit)
   return set, hidden
 end
 
--- Temporary weapon enchant (shaman imbues): not an aura, and only readable for me.
-local function WeaponEnchant(slot)
+-- Temporary weapon enchant (shaman imbues, poisons): not an aura, and only
+-- readable for me. slot is 16 (main hand) or 17 (off hand).
+-- Forever lists enchants per hand; the older all-in-one call can report a
+-- rogue's poison as missing there. So ask both, and a "yes" from either counts.
+-- Returns has (true / false / nil when the game won't say), seconds left.
+local function EnchantPerHand(slot)
+  local f = C_Item and C_Item.GetWeaponEnchantInfo
+  if type(f) ~= "function" then return nil end
+  local W, T = Enum and Enum.WeaponSlot, Enum and Enum.ItemEnchantType
+  local hand = (slot == 17) and ((W and W.OffHand) or 1) or ((W and W.MainHand) or 0)
+  local temporary, imbue = (T and T.Temporary) or 2, (T and T.Imbue) or 3
+  local ok, list = pcall(f, hand)
+  if not ok or IsSecret(list) or type(list) ~= "table" then return nil end
+  local unknown = false
+  for _, info in ipairs(list) do
+    if type(info) == "table" then
+      local kind, has = info.enchantType, info.hasEnchant
+      if IsSecret(kind) or IsSecret(has) then
+        unknown = true
+      elseif has and (kind == temporary or kind == imbue) then -- a permanent enchant doesn't count
+        local ms = info.timeLeft
+        return true, (not IsSecret(ms) and type(ms) == "number") and ms / 1000 or nil
+      end
+    end
+  end
+  if unknown then return nil end
+  return false
+end
+local function EnchantLegacy(slot)
   if type(GetWeaponEnchantInfo) ~= "function" then return nil end
   local ok, mh, mhMs, _, _, oh, ohMs = pcall(GetWeaponEnchantInfo)
   if not ok then return nil end
@@ -221,8 +269,15 @@ local function WeaponEnchant(slot)
   if slot == 17 then has, ms = oh, ohMs end
   if IsSecret(has) then return nil end
   if not has then return false end
-  local left = (not IsSecret(ms) and type(ms) == "number") and ms / 1000 or nil
-  return true, left
+  return true, (not IsSecret(ms) and type(ms) == "number") and ms / 1000 or nil
+end
+local function WeaponEnchant(slot)
+  local a, aLeft = EnchantPerHand(slot)
+  if a then return true, aLeft end
+  local b, bLeft = EnchantLegacy(slot)
+  if b then return true, bLeft end
+  if a == nil and b == nil then return nil end
+  return false
 end
 
 -- Which family is the active stance / form (nil if none)?
@@ -277,8 +332,8 @@ local function HasFamily(unit, fam, snap, hidden)
     local has, left = WeaponEnchant(fam.slot)
     if has == nil then return nil, false end
     if not has then return false, false end
-    -- Total time (imbues 5 min, poisons 30) is all we need to spot one running out.
-    return true, true, { duration = fam.dur or 300, expirationTime = left and (GetTime() + left) or 0 }
+    -- Total time (Forever: imbues 60 min, poisons 30) is all we need to spot one running out.
+    return true, true, { duration = fam.dur or 3600, expirationTime = left and (GetTime() + left) or 0 }
   end
   if fam.kind == "form" then
     local active, ok = ActiveForm()
@@ -325,17 +380,27 @@ end
 -- counts until it should have run out or the player dies. Anyone not remembered
 -- is offered the buff once.
 -------------------------------------------------------------------------------
-local BLIND_AFTER = 2 -- seconds buffs must stay hidden first (a blip after combat doesn't count)
+-- Outside a PvP match, buffs must stay hidden this many seconds before memory
+-- takes over (a blip right after combat doesn't count). In a match that has
+-- started there is nothing to wait for: the game says so itself.
+local BLIND_AFTER = 2
+
+local function Blind()
+  local _, matchActive = PvPState()
+  if matchActive then return true end
+  return state.hidingSince ~= nil and (GetTime() - state.hidingSince) >= BLIND_AFTER
+end
 
 -- How long each buff lasts, for buffs I can't watch. Learned from the real buff
--- whenever it can be read (saved per character); these are the Classic values.
+-- whenever it can be read (saved per character); these are the Forever values
+-- (blessings and Shadow Protection last longer there than in Classic).
 -- Not listed: no time limit (aspects, paladin auras...), kept until death.
 local DEFAULT_DUR = {
-  fort = 1800, spirit = 1800, shadow = 600, fearward = 600, innerfire = 600, shadowguard = 600, touchweak = 120,
+  fort = 1800, spirit = 1800, shadow = 1800, fearward = 600, innerfire = 600, shadowguard = 600, touchweak = 600,
   motw = 1800, thorns = 600, omen = 600, ai = 1800, magearmor = 1800, icearmor = 1800, frostarmor = 1800,
   amplify = 600, dampen = 600, lshield = 600, wshield = 600, waterbreath = 600, waterwalk = 600,
   demonarmor = 1800, demonskin = 1800, unendingbreath = 600, detectinvis = 600, trueshot = 1800, battleshout = 120,
-  kings = 300, wisdom = 300, might = 300, light = 300, sanc = 300, salv = 300, rfury = 1800,
+  kings = 3600, wisdom = 3600, might = 3600, light = 3600, sanc = 3600, salv = 3600, rfury = 1800,
 }
 local function FamilyDuration(fam)
   local d = ns.db and ns.db.dur and ns.db.dur[fam.key]
@@ -468,7 +533,7 @@ function ns.Evaluate(unit)
   local unreadable = false -- a buff I couldn't check: it is left alone, never offered
 
   -- Buffs have been hidden for a while (a PvP match): go by memory instead.
-  local blind = hidden and state.hidingSince ~= nil and (now - state.hidingSince) >= BLIND_AFTER
+  local blind = hidden and Blind()
   -- Does the unit have this buff? Like HasFamily, with memory behind it.
   local function check(fam)
     local has, mine, aura = HasFamily(unit, fam, snap, hidden)
@@ -643,8 +708,15 @@ end
 
 function ns.InRange(spell, unit)
   local r = Call(C_Spell and C_Spell.IsSpellInRange, spell, unit)
-  if r == false then return false end
-  return true -- true, or the client can't tell
+  if r == false or r == 0 then return false end
+  if r == true or r == 1 then return true end
+  -- The client can't tell. Forever does that for some party and raid members,
+  -- so for them ask the general "in range of my group spells" check instead.
+  if unit and not IsTrue(UnitIsUnit, unit, "player") and (IsTrue(UnitInParty, unit) or IsTrue(UnitInRaid, unit)) then
+    local ok, inRange, checked = pcall(UnitInRange, unit)
+    if ok and not IsSecret(inRange) and not IsSecret(checked) and inRange == false and checked ~= false then return false end
+  end
+  return true
 end
 
 local function CanAfford(spell)
@@ -675,15 +747,16 @@ local function FindUnitByKey(key)
   if UnitKey("player") == key then return "player" end
   if UnitKey("target") == key then return "target" end
   if UnitKey("mouseover") == key then return "mouseover" end
-  for i = 1, MAX_PLATES do
-    local u = "nameplate" .. i
-    if IsTrue(UnitExists, u) and UnitKey(u) == key then return u end
-  end
-  -- A party or raid member with no nameplate showing.
+  -- A party or raid member: their own token can be cast at directly, so it
+  -- comes before a nameplate.
   local e = Roster().byKey[key]
   if e then
     if IsTrue(UnitExists, e.unit) and UnitKey(e.unit) == key then return e.unit end
     roster.dirty = true -- the group changed under us; look again next time
+  end
+  for i = 1, MAX_PLATES do
+    local u = "nameplate" .. i
+    if IsTrue(UnitExists, u) and UnitKey(u) == key then return u end
   end
   return nil
 end
@@ -756,9 +829,7 @@ function ns.BuildList()
   elseif #list > 0 then
     status = nil
   elseif unreadable > 0 then
-    local okI, _, instType = pcall(IsInInstance)
-    local pvp = okI and not IsSecret(instType) and (instType == "pvp" or instType == "arena")
-    status = pvp and "Buffs are hidden during PvP matches" or "The game is hiding buffs here"
+    status = PvPState() and "Buffs are hidden during PvP matches" or "The game is hiding buffs here"
   elseif state.hiding then
     status = "Nobody needs buffs (from memory)"
   else
@@ -813,8 +884,49 @@ end
 --             the right player is targeted; the next click then casts.
 -- Which one works is detected at run time (per session) and logged.
 -------------------------------------------------------------------------------
-local reach = { mode = "name", ok = 0, fail = 0, pending = nil }
+local reach = { mode = "name", ok = 0, fail = 0, pending = nil, group = "direct", gfail = 0, gpending = nil }
 ns.reach = reach
+
+-- Party and raid members have unit tokens of their own (party1, raid7...), and
+-- a cast aimed at one needs no change of target. That is tried first. If the
+-- client stays silent about such casts (no cast, no error), as it does for
+-- nameplate slots, group members go the by-name route too for the session.
+local function IsGroupToken(unit)
+  return type(unit) == "string" and (unit:match("^party%d+$") or unit:match("^raid%d+$")) and true or false
+end
+local function GroupDirect(unit) return reach.group == "direct" and IsGroupToken(unit) end
+
+-- Any sign that the client acted on my click: a cast sent, a cast failed, an error.
+local function GroupResponse()
+  local p = reach.gpending
+  if p and GetTime() - p.t < 1.5 then p.hit = true end
+end
+
+local function WatchGroup(key, name)
+  local now = GetTime()
+  if reach.gpending and now - reach.gpending.t < 0.3 then return end -- same physical click
+  local p = { key = key, t = now, hit = false }
+  reach.gpending = p
+  C_Timer.After(1.6, function()
+    if reach.gpending ~= p then return end
+    reach.gpending = nil
+    if p.hit then
+      reach.gfail = 0
+      if not ns.db.groupOK then ns.Log("casting straight at party and raid members works on this client") end
+      ns.db.groupOK = true
+    else
+      reach.gfail = reach.gfail + 1
+      ns.Log("the client ignored a cast aimed straight at " .. name .. " (" .. reach.gfail .. " in a row)")
+      -- Known to work here before: tolerate more misses.
+      if reach.gfail >= (ns.db.groupOK and 6 or 2) then
+        reach.group = "name"
+        ns.db.groupOK = nil
+        ns.Log("casting straight at party and raid members isn't working; selecting them by name instead")
+      end
+    end
+    ns.MarkDirty()
+  end)
+end
 
 local function NameParts(unit)
   local ok, n, r = pcall(UnitName, unit)
@@ -914,9 +1026,10 @@ local function Prepare(btn, unit, sfx, reachable)
   local m = info.missing[1]
   local name = UnitShortName(unit)
 
-  if unit ~= "target" and unit ~= "mouseover" and unit ~= "player" then
-    -- A nameplate token: the client ignores actions aimed at it. Party and raid
-    -- tokens take the same proven route (select by name, then cast at target).
+  if unit ~= "target" and unit ~= "mouseover" and unit ~= "player" and not GroupDirect(unit) then
+    -- A nameplate token: the client ignores actions aimed at it, so select the
+    -- player by name first, then cast at the target. (Party and raid tokens
+    -- only come here if casting straight at them turned out not to work.)
     if not reachable then
       LogPrep(btn, "can't reach " .. name .. " (unit=" .. unit .. ")")
       return false
@@ -964,6 +1077,7 @@ local function Prepare(btn, unit, sfx, reachable)
   btn:SetAttribute("unit" .. sfx, unit)
   state.attempt = { key = info.key, fam = m.fam, t = GetTime(), name = name }
   LogPrep(btn, ("cast %s #%s on %s via unit=%s"):format(ns.FamilyName(m.fam), tostring(m.spell), name, unit))
+  if IsGroupToken(unit) then WatchGroup(info.key, name) end
   return true
 end
 
@@ -983,7 +1097,7 @@ function ns.PrepareNext(btn)
       local unit = FindUnitByKey(e.key)
       -- Without name targeting, only a player who is already my target or under
       -- my cursor can be reached from here.
-      local direct = (unit == "target" or unit == "mouseover" or unit == "player")
+      local direct = (unit == "target" or unit == "mouseover" or unit == "player" or GroupDirect(unit))
       if unit and (direct or reach.mode == "name") and Prepare(btn, unit, "", true) then return end
     end
   end
@@ -1062,9 +1176,41 @@ local wheelBoundTo = nil
 local wantNext = false
 local mouseoverNeeds = false
 
+-- Moments when a stray wheel scroll must not cast: it would dismount me, stand
+-- me up from eating or drinking, or close the loot window. Clicking a name and
+-- the key bindings still work then; those are deliberate.
+local FOOD_DRINK = nil
+local function Busy()
+  if IsTrue(IsMounted) then return "mounted" end
+  if IsTrue(UnitOnTaxi, "player") then return "on a flight path" end
+  local lf = _G.LootFrame
+  if type(lf) == "table" and type(lf.IsShown) == "function" then
+    local ok, shown = pcall(lf.IsShown, lf)
+    if ok and shown then return "looting" end
+  end
+  FOOD_DRINK = FOOD_DRINK or { ns.SpellNameFromAPI(433) or "Food", ns.SpellNameFromAPI(430) or "Drink" }
+  local okC, channel = pcall(UnitChannelInfo, "player")
+  if not okC or IsSecret(channel) then channel = nil end
+  local byName = C_UnitAuras and C_UnitAuras.GetAuraDataBySpellName
+  for i = 1, #FOOD_DRINK do
+    if channel == FOOD_DRINK[i] then return "eating or drinking" end
+    if type(byName) == "function" then
+      local ok, a = pcall(byName, "player", FOOD_DRINK[i], "HELPFUL")
+      if ok and type(a) == "table" and not IsSecret(a) then return "eating or drinking" end
+    end
+  end
+  return nil
+end
+ns.Busy = Busy
+
 function ns.UpdateWheel(want)
   if want ~= nil then wantNext = want end
   if InCombatLockdown() then return end
+  local busy = Busy()
+  if busy ~= state.busy then
+    state.busy = busy
+    ns.Log(busy and ("mouse wheel left alone: " .. busy) or "mouse wheel available again")
+  end
   local btn, click
   if hoverButton and ns.db.wheelHover then
     btn, click = "StrangerBuffRowWheelButton", WHEEL_BUTTON
@@ -1073,6 +1219,7 @@ function ns.UpdateWheel(want)
   elseif wantNext and ns.db.wheel then
     btn, click = "StrangerBuffNextButton", WHEEL_BUTTON
   end
+  if busy then btn = nil end
   local sig = btn and (ns.db.wheelKey .. ">" .. btn) or nil
   if sig == wheelBoundTo then return end
   ClearOverrideBindings(wheelOwner)
@@ -1116,6 +1263,7 @@ ns.On("UNIT_SPELLCAST_SUCCEEDED", function(_, unit, _, spellID)
   local fam = a and cast
   if not (a and fam and fam == a.fam and GetTime() - a.t < 10) then return end
   if reach.pending and reach.pending.key == a.key then reach.pending.hit = true end
+  GroupResponse()
   state.justCast[a.key .. ":" .. fam.key] = GetTime() + CAST_GRACE
   state.fails[a.key .. ":" .. fam.key] = nil
   if not fam.weapon and not fam.kind and not fam.itemID then
@@ -1146,6 +1294,7 @@ local BOUNCED = type(SPELL_FAILED_AURA_BOUNCED) == "string" and SPELL_FAILED_AUR
 local lastFail = nil -- the attempt that just failed: its reason can arrive as a second event
 
 local function Failed(reason)
+  if state.attempt then GroupResponse() end -- a refusal is still an answer
   local plain = type(reason) == "string" and not IsSecret(reason)
   local bounced = false
   if plain and BOUNCED and reason == BOUNCED then
@@ -1184,6 +1333,8 @@ ns.On("UNIT_SPELLCAST_FAILED", function(_, unit, _, spellID)
   if a and ns.FamilyOfSpell(spellID) == a.fam then Failed("cast failed") end
 end)
 ns.On("UI_ERROR_MESSAGE", function(_, _, msg) Failed(msg) end)
+ns.On("UNIT_SPELLCAST_SENT", function(_, unit) if unit == "player" then GroupResponse() end end)
+ns.On("UNIT_SPELLCAST_START", function(_, unit) if unit == "player" then GroupResponse() end end)
 
 -------------------------------------------------------------------------------
 -- Refresh loop
@@ -1211,15 +1362,28 @@ local function Refresh()
     state.hidingSince = hiding and GetTime() or nil
     if ns.LogSecrecy then ns.LogSecrecy(hiding, state.hiddenUnit) end
     dirty = true
-  elseif hiding and not state.blindTold and GetTime() - (state.hidingSince or 0) >= BLIND_AFTER then
+  end
+  if hiding and not state.blindTold and Blind() then
     state.blindTold = true
     ns.Print("the game is hiding buffs here, so I'm going by memory: everyone is offered each buff once, then again when it should have run out or they have died.")
     dirty = true
   end
+  -- In a battleground or arena before the match starts: buffs can still be
+  -- read, and whatever is seen now is remembered for the match. Say so once.
+  local inPvP, matchActive = PvPState()
+  if not inPvP then
+    state.prepTold = nil
+  elseif not state.prepTold then
+    state.prepTold = true
+    if not matchActive and not hiding and #(ns.known or {}) > 0 then
+      ns.Print("buff now. Once the match starts the game hides everyone's buffs; I'll remember what I see until then.")
+    end
+  end
   -- Only take the wheel when scrolling could actually buff someone.
   local anyInRange = false
   for _, e in ipairs(list) do
-    if e.inRange and (reach.mode == "name" or e.isTarget or e.isSelf) then anyInRange = true break end
+    if e.inRange and (reach.mode == "name" or e.isTarget or e.isSelf
+      or (reach.group == "direct" and Roster().byKey[e.key])) then anyInRange = true break end
   end
   local visible = ns.RenderBox and ns.RenderBox(list, status)
   CheckMouseover() -- also catches the hovered player getting buffed
@@ -1257,8 +1421,10 @@ ns.On("ADDON_ACTION_FORBIDDEN", function(_, addon, fn) if addon == ADDON then ns
 ns.On("UPDATE_MOUSEOVER_UNIT", function() CheckMouseover() end)
 ns.On("UNIT_AURA", function(_, unit)
   if type(unit) == "string" and not IsSecret(unit)
-    and (unit == "target" or unit:find("^nameplate") or unit:find("^party") or unit:find("^raid")) then dirty = true end
+    and (unit == "player" or unit == "target" or unit:find("^nameplate") or unit:find("^party") or unit:find("^raid")) then dirty = true end
 end)
+ns.On("LOOT_OPENED", function() dirty = true end)
+ns.On("LOOT_CLOSED", function() dirty = true end)
 local function GroupChanged() roster.dirty = true dirty = true end
 ns.On("GROUP_ROSTER_UPDATE", GroupChanged)
 ns.On("PLAYER_ENTERING_WORLD", function()

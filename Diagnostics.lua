@@ -101,6 +101,7 @@ end
 local function Where()
   local okI, inInst, instType = pcall(IsInInstance)
   return "instance=" .. (okI and (S(inInst) .. "/" .. S(instType)) or "ERR")
+    .. " match=" .. Q(C_PvP and C_PvP.GetActiveMatchState)
     .. " aurasSecret=" .. Q(C_Secrets and C_Secrets.ShouldAurasBeSecret) .. " restrictions: " .. Restrictions()
 end
 
@@ -151,7 +152,8 @@ function ns.ShowDiagnostics()
   local okI, inInst, instType = pcall(IsInInstance)
   add("where: " .. Q(GetRealZoneText) .. " / " .. Q(GetSubZoneText) .. " instance=" .. (okI and (S(inInst) .. "/" .. S(instType)) or "ERR")
     .. " resting=" .. Q(IsResting) .. " combat=" .. S(InCombatLockdown()))
-  add("secrecy: aurasSecret=" .. Q(C_Secrets and C_Secrets.ShouldAurasBeSecret) .. " restrictions: " .. Restrictions())
+  add("secrecy: aurasSecret=" .. Q(C_Secrets and C_Secrets.ShouldAurasBeSecret) .. " pvpMatchState=" .. Q(C_PvP and C_PvP.GetActiveMatchState)
+    .. " restrictions: " .. Restrictions())
   do
     local n, mine = 0, 0
     for _, m in pairs(ns.state.memo) do n = n + 1 if m.mine then mine = mine + 1 end end
@@ -214,6 +216,9 @@ function ns.ShowDiagnostics()
   add("-- settings: wheel=" .. S(ns.db.wheel) .. " (" .. S(ns.db.wheelKey) .. ") wheelHover=" .. S(ns.db.wheelHover)
     .. " skipPvP=" .. S(ns.db.skipPvP) .. " downrank=" .. S(ns.db.downrank) .. " maxRows=" .. S(ns.db.maxRows))
 
+  add(("-- reaching players: strangers: by %s (worked before=%s); group members: %s (worked before=%s); wheel: %s"):format(
+    S(ns.reach.mode), S(ns.db.reachOK), ns.reach.group == "direct" and "direct" or "by name", S(ns.db.groupOK),
+    ns.Busy() and ("left alone, " .. ns.Busy()) or "available"))
   add("-- box: " .. #(ns.state.list or {}) .. " listed. status: " .. S(ns.state.status))
   for _, e in ipairs(ns.state.list or {}) do
     local m = {}

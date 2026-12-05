@@ -65,7 +65,7 @@ It copies the addon into the default macOS AddOns folder and only touches `AddOn
    - over a **name in the box**: buffs that player;
    - over a **player in the world, or their nameplate**: buffs that player, if they're missing one of your buffs;
    - **anywhere else**: buffs the top player in range.
-   The wheel is only taken over while there's someone to buff and you're out of combat, and even then it still zooms the camera as well (option). The rest of the time it's left alone.
+   The wheel is only taken over while there's someone to buff and you're out of combat, and even then it still zooms the camera as well (option). The rest of the time it's left alone. It's also left alone while you're mounted, on a flight path, looting, or eating or drinking, so a scroll can't dismount you or interrupt your drink. Clicking a name and the key bindings still work then.
 5. If your target is a friendly player missing buffs, they're listed near the top, marked **[T]**. You're listed first, marked **[Me]**, when you're missing one of your own buffs (option).
 6. A buff with 10% or less of its time left also puts that player on the list, with an amber icon (the percentage is an option; 0 turns it off). It's only offered when your rank is at least as strong as the one they have, so the cast can't fail against a more powerful buff.
 7. Buffing someone from the box selects them for a moment. If you had someone selected, you go straight back to them afterwards (option).
@@ -146,7 +146,9 @@ Left out on purpose: short combat cooldowns, sharpening stones and oils, scrolls
 
 ## How it reaches a player (Forever specifics)
 
-Measured on this client: a cast aimed at your target or at the player under your cursor works. A cast or a targeting action aimed at a nameplate slot is ignored. So for a name in the box, the addon first selects the player from your click, by name. If the client refuses every name form, it switches (for that session) to stepping through nearby friendly players, one per click, until it reaches the right one, then buffs on the next click. Options > Diagnostics shows which path was used and whether it worked.
+Measured on this client: a cast aimed at your target or at the player under your cursor works. A cast or a targeting action aimed at a nameplate slot is ignored. So for a name in the box, the addon first selects the player from your click, by name.
+
+Party and raid members are different: the addon casts straight at them, and your target doesn't change. If the client turns out to ignore those casts, it selects them by name too, for the rest of the session. If the client refuses every name form, it switches (for that session) to stepping through nearby friendly players, one per click, until it reaches the right one, then buffs on the next click. Options > Diagnostics shows which path was used and whether it worked.
 
 ## Rules it follows
 
@@ -156,15 +158,17 @@ Measured on this client: a cast aimed at your target or at the player under your
 - Uses a lower rank on players too low for your top rank (option).
 - Divine Spirit, Arcane Intellect and Blessing of Wisdom go only to mana users (per-buff option).
 - A buff set to **My raid**, **My party** or **Only me** is never offered to anyone outside that circle (per-buff option).
-- Skips dead players, players out of range (shown dimmed), and for 5 seconds anyone a cast just failed on (for example, line of sight).
-- Skips PvP-flagged players while you are not flagged yourself, so you don't get flagged by accident (option). Once you're flagged too, they're buffed like anyone else.
+- Skips dead players, players out of range (shown dimmed; for party and raid members the game's group range check is used when the spell can't say), and for 5 seconds anyone a cast just failed on (for example, line of sight).
+- Skips PvP-flagged players while you are not flagged yourself, so you don't get flagged by accident (option). Once you're flagged too, or if the game won't say whether you are, they're buffed like anyone else.
 - Out of mana: nothing is cast, and one quiet chat line tells you.
 - In combat the box pauses and every button is cleared. The game hides buff data from addons in combat. Everything resumes when combat ends.
 - Where the game hides buffs outside combat too (a battleground or arena match), the addon goes by memory instead of treating everyone as unbuffed. See "Battlegrounds" below.
 
 ## Battlegrounds
 
-In a battleground or arena match the game hides buffs from addons for the whole match, not only in combat. The addon notices, tells you once in chat, and switches to memory:
+Before the match starts, buffs can still be seen, so the addon works as usual. That is the best time to buff, and it says so in chat when you enter.
+
+Once the match starts, the game hides buffs from addons until you leave, not only in combat. The addon switches to memory right away and tells you once in chat:
 
 - A buff you cast is remembered until it should have run out, or until that player dies. You're offered it again then.
 - A buff the addon saw on someone before the buffs were hidden is remembered the same way.
@@ -179,7 +183,7 @@ How long each buff lasts is learned from the real buff whenever it can be seen, 
 - **Out of combat only.** The game hides buff data from addons during combat, so the box pauses.
 - **In battlegrounds it works from memory.** It can't see buffs other players cast there, so it may offer a buff to someone who already has it from another player.
 - **Friendly nameplates must be on to see strangers.** That is the only way an addon can see who is nearby outside your own party or raid.
-- **Buffing from the box changes your target for a moment.** Forever gives addons no other way to reach a player who isn't your target or under your cursor. With the default setting you're returned to your previous target.
+- **Buffing a stranger from the box changes your target for a moment.** Forever gives addons no other way to reach a player who isn't in your group, your target or under your cursor. With the default setting you're returned to your previous target. Party and raid members are buffed without touching your target.
 - **English client only for items.** Food, flasks, elixirs and poisons are recognised by English names and tooltip text.
 - **An addon can't cast by itself.** Every cast comes from your own click, key press or wheel scroll.
 
