@@ -385,7 +385,9 @@ local function BuildBuffList()
     if not r then
       r = {}
       local tip
-      if fam.itemID then
+      if fam.gift then
+        tip = "An item in your bags that you give to other players (not yourself). Clicking a player uses one on them; after that they are left alone until it wears off. It is listed here while you carry it."
+      elseif fam.itemID then
         tip = "An item in your bags. Clicking your [Me] row uses one. It is listed here while you carry it."
       elseif fam.kind == "form" then
         tip = "Reminds you on your [Me] row when you are not in this stance or form. If you tick several, the first one in this list is used."

@@ -569,9 +569,11 @@ end
 --   food    tooltip says it makes you "well fed"      -> buff "Well Fed"
 --   flask   name contains Flask or Elixir             -> buff named like its use effect
 --   poison  (rogues) name contains Poison             -> weapon enchant, per hand
+--   gift    name contains Mistletoe (Winter Veil)     -> used on other players,
+--           buff named like its use effect
 -------------------------------------------------------------------------------
 local bagCount = {}   -- [itemID] = how many I carry
-local itemClass = {}  -- [itemID] = { name =, kind = "food"/"flask"/"poison"/false, aura =, base =, rank = }
+local itemClass = {}  -- [itemID] = { name =, kind = "food"/"flask"/"poison"/"gift"/false, aura =, base =, rank = }
 local itemFams = {}   -- [family key] = family (kept so options rows and timers stay attached)
 
 function ns.BagCount(id) return bagCount[id] or 0 end
@@ -635,6 +637,8 @@ local function Classify(id)
       c.kind = "poison"
       local base, numeral = name:match("^(.-)%s+([IVX]+)$")
       c.base, c.rank = base or name, numeral and ROMAN[numeral] or 0
+    elseif name:find("Mistletoe") then
+      c.kind, c.aura = "gift", use
     elseif name:find("Flask") or name:find("Elixir") then
       c.kind, c.aura = "flask", use
     elseif TooltipMentions(id, "well fed") then
@@ -681,6 +685,10 @@ function ns.ItemFamilies()
       out[#out + 1] = Fam("food:" .. id, { _name = c.name, itemID = id, excl = "food", _auraNames = { "Well Fed" }, sort = "1" .. c.name })
     elseif c and c.kind == "flask" then
       out[#out + 1] = Fam("item:" .. id, { _name = c.name, itemID = id, _auraNames = { c.aura }, oneShot = true, sort = "2" .. c.name })
+    elseif c and c.kind == "gift" then
+      -- Mistletoe: an item I use on other players, like a buff spell.
+      out[#out + 1] = Fam("gift:" .. id, { _name = c.name, itemID = id, _auraNames = { c.aura }, useSpell = c.aura,
+        gift = true, self = false, sort = "2" .. c.name })
     elseif c and c.kind == "poison" then
       local best = poisons[c.base]
       if not best or c.rank > best.rank then poisons[c.base] = { id = id, rank = c.rank } end

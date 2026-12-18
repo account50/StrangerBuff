@@ -456,7 +456,9 @@ local function Observe(key, fam, has, mine, aura)
     if not IsSecret(d) and not IsSecret(e) and type(d) == "number" and type(e) == "number" and d > 0 and e > 0 then
       exp = e
       -- The single-target spell only: group versions last longer.
-      if ns.db.dur and not fam.itemID and not IsSecret(n) and n == ns.FamilyName(fam) then ns.db.dur[fam.key] = d end
+      if ns.db.dur and not IsSecret(n) and ((not fam.itemID and n == ns.FamilyName(fam)) or (fam.gift and n == fam.useSpell)) then
+        ns.db.dur[fam.key] = d
+      end
     end
   end
   Remember(key, fam, mine, exp)
@@ -537,6 +539,15 @@ function ns.Evaluate(unit)
   -- Does the unit have this buff? Like HasFamily, with memory behind it.
   local function check(fam)
     local has, mine, aura = HasFamily(unit, fam, snap, hidden)
+    if fam.gift then
+      -- Mistletoe: once I've given it, leave them alone for as long as it lasts,
+      -- even if their buff list doesn't show it.
+      if has then Observe(key, fam, has, mine, aura) return has, mine, aura end
+      if Recall(key, fam) then return true, true end
+      if has == false then return false, false end
+      if blind then return true, false end -- items are never used on a guess
+      return nil, false
+    end
     if fam.weapon or fam.kind then return has, mine, aura end -- not buffs: nothing to remember
     if has ~= nil then
       Observe(key, fam, has, mine, aura)
@@ -568,11 +579,17 @@ function ns.Evaluate(unit)
     if fam.broken then return false end
     if fam.shard and ns.BagCount(6265) == 0 then return false end -- no Soul Shard
     if fam.itemID and ns.BagCount(fam.itemID) == 0 then return false end
+    if fam.gift and isSelf then return false end -- mistletoe is for other players
     if ns.IsManaOnly(fam) and not mana then return false end
     return true
   end
   local function justCast(fam) return (state.justCast[key .. ":" .. fam.key] or 0) >= now end
   local function offer(fam, refresh, aura)
+    if fam.gift then
+      -- Used on them like a spell (no rank, no refresh: one per player).
+      if not refresh then missing[#missing + 1] = { fam = fam, item = fam.itemID } end
+      return
+    end
     if fam.itemID then
       -- An item from my bags. Never offer it again right after using it: if I
       -- can't see its effect, repeated clicks would eat through the stack.
@@ -719,6 +736,15 @@ function ns.InRange(spell, unit)
   return true
 end
 
+-- Range for what I'd use on them: a spell, or an item such as mistletoe.
+function ns.InRangeFor(m, unit)
+  if not m.item then return ns.InRange(m.spell, unit) end
+  if unit and IsTrue(UnitIsUnit, unit, "player") then return true end
+  local r = Call(C_Item and C_Item.IsItemInRange, m.item, unit)
+  if r == false or r == 0 then return false end
+  return true
+end
+
 local function CanAfford(spell)
   if not (C_Spell and C_Spell.IsSpellUsable) then return true end
   local ok, usable, noMana = pcall(C_Spell.IsSpellUsable, spell)
@@ -787,7 +813,7 @@ function ns.BuildList()
       name = UnitShortName(unit),
       class = (okC and not IsSecret(class)) and class or nil,
       missing = info.missing,
-      inRange = ns.InRange(info.missing[1].spell, unit),
+      inRange = ns.InRangeFor(info.missing[1], unit),
       isTarget = isTarget,
       isSelf = isSelf,
       seen = state.firstSeen[info.key],
@@ -850,6 +876,7 @@ local function ClearButton(btn, sfx)
   sfx = sfx or ""
   btn:SetAttribute("type" .. sfx, nil)
   btn:SetAttribute("spell" .. sfx, nil)
+  btn:SetAttribute("item" .. sfx, nil)
   btn:SetAttribute("unit" .. sfx, nil)
   btn:SetAttribute("macrotext" .. sfx, nil)
 end
@@ -946,7 +973,7 @@ local function CastName(fam, spell)
   return name
 end
 
-local function TargetMacro(unit, fam, spell, restore)
+local function TargetMacro(unit, fam, spell, restore, item)
   local first, last = NameParts(unit)
   if not first then return nil end
   -- /cleartarget first: if every form fails there is no target, so the cast line
@@ -960,7 +987,8 @@ local function TargetMacro(unit, fam, spell, restore)
     lines[#lines + 1] = "/targetexact " .. first
   end
   lines[#lines + 1] = "/target [noexists] " .. first
-  local cast = "/cast [@target,help,nodead] " .. CastName(fam, spell)
+  local cast = item and ("/use [@target,help,nodead] item:" .. item)
+    or ("/cast [@target,help,nodead] " .. CastName(fam, spell))
   -- Go back to whoever I had selected. /cleartarget (above) parks them as the
   -- "last target"; this returns to them once the cast has been sent.
   if restore then cast = cast .. "\n/targetlasttarget" end
@@ -1041,10 +1069,10 @@ local function Prepare(btn, unit, sfx, reachable)
       WatchReach(info.key, name)
       return true
     end
-    if OnCooldown(m.spell) then return false end
-    if not CanAfford(m.spell) then OomNotice() return false end
+    if m.spell and OnCooldown(m.spell) then return false end
+    if m.spell and not CanAfford(m.spell) then OomNotice() return false end
     local restore = ns.db.restoreTarget and IsTrue(UnitExists, "target")
-    local text = TargetMacro(unit, m.fam, m.spell, restore)
+    local text = TargetMacro(unit, m.fam, m.spell, restore, m.item)
     if not text then
       LogPrep(btn, "can't read " .. unit .. "'s name")
       return false
@@ -1067,6 +1095,16 @@ local function Prepare(btn, unit, sfx, reachable)
       state.itemTry[m.fam.key] = { t = GetTime(), n = (try and try.n or 0) + 1 }
     end
     LogPrep(btn, "use " .. ns.FamilyName(m.fam) .. ": " .. m.macro:gsub("\n", " | "))
+    return true
+  end
+  if m.item then
+    -- An item used on them (mistletoe).
+    btn:SetAttribute("type" .. sfx, "item")
+    btn:SetAttribute("item" .. sfx, "item:" .. m.item)
+    btn:SetAttribute("unit" .. sfx, unit)
+    state.attempt = { key = info.key, fam = m.fam, t = GetTime(), name = name }
+    LogPrep(btn, ("use %s on %s via unit=%s"):format(ns.FamilyName(m.fam), name, unit))
+    if IsGroupToken(unit) then WatchGroup(info.key, name) end
     return true
   end
   if OnCooldown(m.spell) then return false end -- global cooldown: do nothing, don't count it as a failure
@@ -1251,6 +1289,17 @@ ns.CheckMouseover = CheckMouseover
 -------------------------------------------------------------------------------
 -- Cast results
 -------------------------------------------------------------------------------
+-- Is this cast the one I'm attempting? Items used on others (mistletoe) are
+-- matched by the name of their use effect.
+local function IsAttemptSpell(a, spellID)
+  if not a then return false end
+  if ns.FamilyOfSpell(spellID) == a.fam then return true end
+  return a.fam.gift and a.fam.useSpell ~= nil and ns.SpellNameFromAPI(spellID) == a.fam.useSpell
+end
+-- How long to leave a player alone after giving them mistletoe, when its buff
+-- hasn't been seen yet to learn the real duration.
+local GIFT_HOLD = 3600
+
 ns.On("UNIT_SPELLCAST_SUCCEEDED", function(_, unit, _, spellID)
   if unit ~= "player" or IsSecret(spellID) then return end
   local a = state.attempt
@@ -1260,8 +1309,8 @@ ns.On("UNIT_SPELLCAST_SUCCEEDED", function(_, unit, _, spellID)
     state.tracking = cast.key
     ns.MarkDirty()
   end
-  local fam = a and cast
-  if not (a and fam and fam == a.fam and GetTime() - a.t < 10) then return end
+  if not (IsAttemptSpell(a, spellID) and GetTime() - a.t < 10) then return end
+  local fam = a.fam
   if reach.pending and reach.pending.key == a.key then reach.pending.hit = true end
   GroupResponse()
   state.justCast[a.key .. ":" .. fam.key] = GetTime() + CAST_GRACE
@@ -1275,6 +1324,9 @@ ns.On("UNIT_SPELLCAST_SUCCEEDED", function(_, unit, _, spellID)
       end
     end
     RememberCast(a.key, fam, true)
+  elseif fam.gift then
+    local d = FamilyDuration(fam)
+    RememberCast(a.key, fam, true, d > 0 and d or GIFT_HOLD)
   end
   if fam.blessing then state.myBlessing[a.key] = fam.key end
   ns.Log("buffed " .. a.name .. " with " .. ns.FamilyName(fam))
@@ -1330,7 +1382,7 @@ end
 ns.On("UNIT_SPELLCAST_FAILED", function(_, unit, _, spellID)
   if unit ~= "player" or IsSecret(spellID) then return end
   local a = state.attempt
-  if a and ns.FamilyOfSpell(spellID) == a.fam then Failed("cast failed") end
+  if IsAttemptSpell(a, spellID) then Failed("cast failed") end
 end)
 ns.On("UI_ERROR_MESSAGE", function(_, _, msg) Failed(msg) end)
 ns.On("UNIT_SPELLCAST_SENT", function(_, unit) if unit == "player" then GroupResponse() end end)
