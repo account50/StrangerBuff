@@ -94,6 +94,8 @@ Tick the ones you want in options. Only buffs your character has learned are lis
 | Hunter | | Aspects (Hawk, Monkey, Cheetah, Pack, Beast, Wild), Trueshot Aura |
 | Warrior | | Battle Shout |
 
+**Mistletoe (Winter Veil, any class):** while you carry mistletoe it is listed in options, off until you tick it. Clicking a player uses one on them. It is only given to other players, never you, and follows the "Who each buff is for" setting. After giving it, the addon leaves that player alone until it wears off, even if it can't see the buff on them.
+
 Buffs separated by "/" are "one at a time" sets: having any of them up counts as buffed, and the first one you've ticked is the one offered. Buffs for other players also apply to you.
 
 ### Who each buff is for
