@@ -1,5 +1,7 @@
 -- StrangerBuff: minimap button (no libraries). Left-click: options.
 -- Right-click: show/hide the box. Drag: move around the minimap.
+-- While the box is turned off the button always shows, even if it was switched
+-- off in options, so there is always something on screen to bring the box back.
 local ADDON, ns = ...
 
 local b = CreateFrame("Button", "StrangerBuffMinimapButton", Minimap)
@@ -41,8 +43,7 @@ b:SetScript("OnDragStop", function(self) self:SetScript("OnUpdate", nil) end)
 b:SetScript("OnClick", function(_, button)
   if button == "RightButton" then
     if InCombatLockdown() then return end
-    ns.db.hidden = not ns.db.hidden
-    ns.ApplySettings()
+    ns.SetBoxHidden(not ns.db.hidden)
   else
     ns.ToggleOptions()
   end
@@ -58,7 +59,7 @@ b:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
 function ns.UpdateMinimap()
   Place()
-  if ns.db.minimapHide then b:Hide() else b:Show() end
+  if ns.db.minimapHide and not ns.db.hidden then b:Hide() else b:Show() end
 end
 
 ns.OnInit(ns.UpdateMinimap)

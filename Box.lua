@@ -65,6 +65,15 @@ header:SetScript("OnEnter", function(self)
   GameTooltip:AddLine("Click a name to buff that player.", 1, 1, 1)
   if ns.db.wheel then GameTooltip:AddLine("Or scroll the mouse wheel to buff the top player in range.", 1, 1, 1) end
   if not ns.db.locked then GameTooltip:AddLine("Drag here to move. Right-click for options.", 0.7, 0.7, 0.7) end
+  if ns.Reagents then
+    for _, r in ipairs(ns.Reagents()) do
+      local c = r.count == 0 and "|cffff5555" or (r.count <= 5 and "|cffffcc55" or "|cffffffff")
+      GameTooltip:AddDoubleLine(r.name, c .. r.count .. "|r", 0.7, 0.7, 0.7)
+    end
+  end
+  if ns.StatsLines then
+    for _, l in ipairs(ns.StatsLines()) do GameTooltip:AddLine(l, 0.6, 0.8, 1) end
+  end
   GameTooltip:Show()
 end)
 header:SetScript("OnLeave", function() GameTooltip:Hide() end)

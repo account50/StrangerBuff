@@ -24,8 +24,43 @@
 --   blessing paladin blessing: I can only keep one of mine on a player. Which one
 --            a class gets can be chosen per class (ns.BlessingFor).
 --   default  enabled by default
+--   kind "rez" resurrection: offered for dead party / raid members and a dead
+--            target, never as a buff (see ns.RezInfo in Logic.lua)
+--   group    also: the group version is cast instead when several players it
+--            would cover need the buff (ns.db.groupMin), see ns.GroupPlan
 -- Ranks I haven't listed are still found: the top rank comes from the spellbook.
 local ADDON, ns = ...
+
+-------------------------------------------------------------------------------
+-- Words in item names and tooltips, per client language. Items are recognised
+-- by what they're called, so each language needs its own words. Every list is
+-- tried whatever the client language (harmless, and covers mixed setups).
+-- Matching ignores case. Add a language by adding its words to each list.
+-------------------------------------------------------------------------------
+ns.ITEM_WORDS = {
+  conjured    = { "conjured", "conjurad" },               -- es: Agua conjurada, Pan conjurado
+  water       = { "water", "agua" },
+  flask       = { "flask", "frasco" },
+  elixir      = { "elixir" },                             -- same word in Spanish
+  poison      = { "poison", "veneno" },
+  mistletoe   = { "mistletoe", "muérdago", "muerdago" },
+  wellfed     = { "well fed", "bien alimentado" },        -- food tooltip text
+  healthstone = { "healthstone", "piedra de salud" },
+  soulstone   = { "soulstone", "piedra de alma" },
+  spellstone  = { "spellstone", "piedra de hechizo" },
+  firestone   = { "firestone", "piedra de fuego" },
+}
+-- The food buff's name, per language.
+ns.WELL_FED = { "Well Fed", "Bien alimentado" }
+
+function ns.ItemIs(name, what)
+  if type(name) ~= "string" then return false end
+  local low = name:lower()
+  for _, w in ipairs(ns.ITEM_WORDS[what] or {}) do
+    if low:find(w, 1, true) then return true end
+  end
+  return false
+end
 
 ns.FAMILIES = {
   ---------------------------------------------------------------- Priest
@@ -90,11 +125,11 @@ ns.FAMILIES = {
   { key = "conjwater", class = "MAGE", en = "Conjure Water", default = false, self = true, kind = "conjure",
     ids = { 5504, 5505, 5506, 6127, 10138, 10139, 10140 },
     items = { 5350, 2288, 2136, 3772, 8077, 8078, 8079 },
-    match = function(n) return n:find("^Conjured ") and n:find("Water") end },
+    match = function(n) return ns.ItemIs(n, "conjured") and ns.ItemIs(n, "water") end },
   { key = "conjfood", class = "MAGE", en = "Conjure Food", default = false, self = true, kind = "conjure",
     ids = { 587, 597, 990, 6129, 10144, 10145, 28612 },
     items = { 5349, 1113, 1114, 1487, 8075, 8076, 22895 },
-    match = function(n) return n:find("^Conjured ") and not n:find("Water") end },
+    match = function(n) return ns.ItemIs(n, "conjured") and not ns.ItemIs(n, "water") end },
   { key = "gemagate", class = "MAGE", en = "Conjure Mana Agate", default = false, self = true, kind = "conjure",
     ids = { 759 }, items = { 5514 }, match = function(n) return n == "Mana Agate" end },
   { key = "gemjade", class = "MAGE", en = "Conjure Mana Jade", default = false, self = true, kind = "conjure",
@@ -134,16 +169,21 @@ ns.FAMILIES = {
 
   { key = "healthstone", class = "WARLOCK", en = "Create Healthstone", label = "Healthstone", default = false, self = true,
     kind = "conjure", multi = true, shard = true,
-    ids = { 6201, 6202, 5699, 11729, 11730 }, match = function(n) return n:find("Healthstone") end },
+    ids = { 6201, 6202, 5699, 11729, 11730 },
+    items = { 5512, 19004, 19005, 5511, 19006, 19007, 5509, 19008, 19009, 5510, 19010, 19011, 9421, 19012, 19013 },
+    match = function(n) return ns.ItemIs(n, "healthstone") end },
   { key = "soulstone", class = "WARLOCK", en = "Create Soulstone", label = "Soulstone", default = false, self = true,
     kind = "conjure", multi = true, shard = true,
-    ids = { 693, 20752, 20755, 20756, 20757 }, match = function(n) return n:find("Soulstone") end },
+    ids = { 693, 20752, 20755, 20756, 20757 }, items = { 5232, 16892, 16893, 16895, 16896 },
+    match = function(n) return ns.ItemIs(n, "soulstone") end },
   { key = "spellstone", class = "WARLOCK", en = "Create Spellstone", label = "Spellstone", default = false, self = true,
     kind = "conjure", multi = true, shard = true,
-    ids = { 2362, 17727, 17728 }, match = function(n) return n:find("Spellstone") end },
+    ids = { 2362, 17727, 17728 }, items = { 5522, 13602, 13603 },
+    match = function(n) return ns.ItemIs(n, "spellstone") end },
   { key = "firestone", class = "WARLOCK", en = "Create Firestone", label = "Firestone", default = false, self = true,
     kind = "conjure", multi = true, shard = true,
-    ids = { 6366, 17951, 17952, 17953 }, match = function(n) return n:find("Firestone") end },
+    ids = { 6366, 17951, 17952, 17953 }, items = { 1254, 13699, 13700, 13701 },
+    match = function(n) return ns.ItemIs(n, "firestone") end },
   { key = "imp", class = "WARLOCK", en = "Summon Imp", default = false, self = true, excl = "pet", kind = "pet",
     ids = { 688 } },
   { key = "voidwalker", class = "WARLOCK", en = "Summon Voidwalker", default = false, self = true, excl = "pet", kind = "pet", shard = true,
@@ -235,6 +275,17 @@ ns.FAMILIES = {
   { key = "sealfury", class = "PALADIN", en = "Seal of Fury", default = false, self = true, excl = "seal",
     ids = { 1311649 } },
 
+  ---------------------------------------------------------------- Resurrection
+  -- Not buffs: offered for dead party and raid members (and a dead target).
+  { key = "rez", class = "PRIEST", en = "Resurrection", default = true, kind = "rez",
+    ids = { 2006, 2010, 10880, 10881, 20770 } },
+  { key = "redemption", class = "PALADIN", en = "Redemption", default = true, kind = "rez",
+    ids = { 7328, 10322, 10324, 20772, 20773 } },
+  { key = "ancestral", class = "SHAMAN", en = "Ancestral Spirit", default = true, kind = "rez",
+    ids = { 2008, 20609, 20610, 20776, 20777 } },
+  { key = "rebirth", class = "DRUID", en = "Rebirth", default = false, kind = "rez",
+    ids = { 20484, 20739, 20742, 20747, 20748 } },
+
   ---------------------------------------------------------------- Tracking
   -- Minimap tracking from professions, races and classes. Only one can be on,
   -- and it drops when I die. Any tracking counts as done.
@@ -280,6 +331,7 @@ local STATIC_EXCL = {}
 for _, fam in ipairs(ns.FAMILIES) do
   ns.FAMILY_BY_KEY[fam.key] = fam
   for _, id in ipairs(fam.ids) do ns.FAMILY_BY_SPELL[id] = fam end
+  for _, id in ipairs(fam.group or {}) do ns.FAMILY_BY_SPELL[id] = fam end
   if fam.excl then
     STATIC_EXCL[fam.excl] = STATIC_EXCL[fam.excl] or {}
     table.insert(STATIC_EXCL[fam.excl], fam)
@@ -357,6 +409,20 @@ function ns.FamilyAuraNames(fam)
   return list
 end
 
+-- Reagents for the group versions. These are the Classic ones; the client's own
+-- "can I cast it" answer has the last word (see ns.GroupPlan).
+--   Holy / Sacred Candle, Wild Berries / Wild Thornroot, Arcane Powder, Symbol of Kings
+ns.GROUP_REAGENT = {
+  [21562] = 17028, [21564] = 17029, [27681] = 17029, [27683] = 17029,
+  [21849] = 17021, [21850] = 17026, [23028] = 17020,
+  [25898] = 21177, [25894] = 21177, [25918] = 21177, [25782] = 21177, [25916] = 21177,
+  [25890] = 21177, [25899] = 21177, [25895] = 21177,
+}
+local REAGENT_BY_KEY = { fort = 17029, spirit = 17029, shadow = 17029, motw = 17026, ai = 17020 }
+function ns.ReagentFor(fam, spell)
+  return ns.GROUP_REAGENT[spell] or (fam.blessing and 21177) or REAGENT_BY_KEY[fam.key]
+end
+
 -- Which family does a cast spell belong to (any rank, listed or not)?
 function ns.FamilyOfSpell(spellID)
   local fam = ns.FAMILY_BY_SPELL[spellID]
@@ -368,6 +434,7 @@ function ns.FamilyOfSpell(spellID)
     local found = false
     for _, f in ipairs(ns.FAMILIES) do
       if (nameFromAPI(f.ids[1]) or f.en) == n then found = f break end
+      if f.group and ns.FamilyGroupName(f) == n then found = f break end
     end
     ns._famByName[n] = found
   end
@@ -495,6 +562,26 @@ function ns.RebuildKnown()
     end
     fam.known = #ranks > 0 and ranks or nil
     fam.top = fam.known and ranks[#ranks].id or nil
+    -- Group version (Prayer of Fortitude, Gift of the Wild...): the best one I know.
+    -- groupLevel: the level of the single rank it equals (for the 10-level rule).
+    fam.groupTop, fam.groupLevel = nil, nil
+    if fam.group and fam.known then
+      for i = #fam.group, 1, -1 do
+        if ns.IsKnown(fam.group[i]) then
+          local eq = fam.groupEq and fam.groupEq[i]
+          fam.groupTop, fam.groupLevel = fam.group[i], eq and fam.levels and fam.levels[eq] or 1
+          break
+        end
+      end
+      if not fam.groupTop then
+        local extra = book[ns.FamilyGroupName(fam) or ""]
+        if extra and #extra > 0 then
+          local eq = fam.groupEq and fam.groupEq[#fam.groupEq]
+          fam.groupTop, fam.groupLevel = extra[#extra], eq and fam.levels and fam.levels[eq] or 1
+          ns.FAMILY_BY_SPELL[fam.groupTop] = fam
+        end
+      end
+    end
     if fam.known then known[#known + 1] = fam end
   end
   -- Food, flasks/elixirs and poisons found in my bags.
@@ -566,6 +653,8 @@ end
 -------------------------------------------------------------------------------
 -- Bags: food, flasks / elixirs and poisons are recognised from what I carry,
 -- not from a fixed list, so Forever-only items work too.
+-- The words come from ns.ITEM_WORDS (English and Spanish), so "Poison" below
+-- also means "Veneno", and so on.
 --   food    tooltip says it makes you "well fed"      -> buff "Well Fed"
 --   flask   name contains Flask or Elixir             -> buff named like its use effect
 --   poison  (rogues) name contains Poison             -> weapon enchant, per hand
@@ -603,6 +692,8 @@ local function ItemName(id)
   return nil -- not cached yet; GET_ITEM_INFO_RECEIVED triggers another look
 end
 
+ns.ItemName = ItemName
+
 local function ItemUseSpell(id)
   local f = (C_Item and C_Item.GetItemSpell) or GetItemSpell
   if type(f) ~= "function" then return nil end
@@ -611,13 +702,18 @@ local function ItemUseSpell(id)
   return nil
 end
 
-local function TooltipMentions(id, needle)
+local function TooltipMentions(id, needles)
   if not (C_TooltipInfo and C_TooltipInfo.GetItemByID) then return false end
   local ok, data = pcall(C_TooltipInfo.GetItemByID, id)
   if not ok or type(data) ~= "table" or type(data.lines) ~= "table" then return false end
   for _, line in ipairs(data.lines) do
     local t = line.leftText
-    if type(t) == "string" and not ns.IsSecret(t) and t:lower():find(needle, 1, true) then return true end
+    if type(t) == "string" and not ns.IsSecret(t) then
+      local low = t:lower()
+      for _, needle in ipairs(needles) do
+        if low:find(needle, 1, true) then return true end
+      end
+    end
   end
   return false
 end
@@ -633,15 +729,15 @@ local function Classify(id)
   local use = ItemUseSpell(id)
   if use then
     local _, class = UnitClass("player")
-    if name:find("Poison") and class == "ROGUE" then
+    if ns.ItemIs(name, "poison") and class == "ROGUE" then
       c.kind = "poison"
       local base, numeral = name:match("^(.-)%s+([IVX]+)$")
       c.base, c.rank = base or name, numeral and ROMAN[numeral] or 0
-    elseif name:find("Mistletoe") then
+    elseif ns.ItemIs(name, "mistletoe") then
       c.kind, c.aura = "gift", use
-    elseif name:find("Flask") or name:find("Elixir") then
+    elseif ns.ItemIs(name, "flask") or ns.ItemIs(name, "elixir") then
       c.kind, c.aura = "flask", use
-    elseif TooltipMentions(id, "well fed") then
+    elseif TooltipMentions(id, ns.ITEM_WORDS.wellfed) then
       c.kind = "food"
     end
   end
@@ -682,7 +778,7 @@ function ns.ItemFamilies()
   for id, n in pairs(bagCount) do
     local c = n > 0 and Classify(id)
     if c and c.kind == "food" then
-      out[#out + 1] = Fam("food:" .. id, { _name = c.name, itemID = id, excl = "food", _auraNames = { "Well Fed" }, sort = "1" .. c.name })
+      out[#out + 1] = Fam("food:" .. id, { _name = c.name, itemID = id, excl = "food", _auraNames = ns.WELL_FED, sort = "1" .. c.name })
     elseif c and c.kind == "flask" then
       out[#out + 1] = Fam("item:" .. id, { _name = c.name, itemID = id, _auraNames = { c.aura }, oneShot = true, sort = "2" .. c.name })
     elseif c and c.kind == "gift" then

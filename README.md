@@ -72,6 +72,8 @@ It copies the addon into the default macOS AddOns folder and only touches `AddOn
 
 Open the options from the gear icon on the box, the minimap button, or Esc > Options > AddOns > StrangerBuff.
 
+Lost the box? Type `/sbuff show`. It turns the box and the minimap button back on and moves the box to the middle of the screen. While the box is turned off, the minimap button always stays visible (right-click it to bring the box back), even if you switched the button off.
+
 Optional key bindings are under Esc > Options > Keybindings > AddOns > StrangerBuff:
 - **Buff my target**: casts the next missing buff on your target. Press again for the next one.
 - **Buff the next nearby player**: does the same as the mouse wheel.
@@ -112,6 +114,32 @@ Every buff in the "For other players" column has a button next to it in options.
 You're always included, whatever the setting. So you can hand out Power Word: Fortitude to everyone, keep Water Walking for your party, and keep Water Breathing for yourself. The choice is saved per buff and per character.
 
 Party and raid members are listed as soon as they're close enough for the game to show them, even without a nameplate. Strangers still need a nameplate.
+
+### Group buffs
+
+When enough of the players one group cast would cover need the same buff, the addon casts the group version instead of the single one. That saves mana and clicks before a pull.
+
+| Group version | Covers | Reagent |
+|---|---|---|
+| Prayer of Fortitude, Prayer of Spirit, Prayer of Shadow Protection | The target's party (their subgroup in a raid) | Holy or Sacred Candle |
+| Gift of the Wild | The target's party | Wild Berries or Wild Thornroot |
+| Arcane Brilliance | The target's party | Arcane Powder |
+| Greater Blessings | Everyone of the target's class in your party or raid | Symbol of Kings |
+
+- It's on by default and kicks in when **3** players need the buff. Both are in options under "Who to buff" (2 to 5 players).
+- Only players in range, close enough to see, and high enough level for that rank are counted.
+- No reagent, or not enough mana for the group version: you get the single buff instead.
+- You're told in chat when a reagent drops to 5 or fewer, and when it runs out. Hover the box's title to see how many you carry.
+
+The reagents listed are the Classic ones. If Forever uses different ones, the addon still falls back to the single buff whenever the game says the group version can't be cast.
+
+### Resurrection
+
+Out of combat, dead party and raid members who are close by show up in the box, along with a dead friendly target. Click to resurrect them with Resurrection, Redemption or Ancestral Spirit (on by default) or Rebirth (off by default, since it has a long cooldown). Anyone who released their spirit, or who is already being resurrected, isn't offered. After you resurrect someone they're left alone for a minute while they decide. Each one can be turned off in the options buff list.
+
+### Buff counter
+
+The addon counts the players you buff (and how many of them were strangers) and the people you resurrect, for this session and all-time. All-time counts are kept per character. You can see them in three places: hover the box's title, look at the bottom of the options window, or type `/sbuff stats`.
 
 ### Paladins: blessings by class
 
@@ -186,7 +214,7 @@ How long each buff lasts is learned from the real buff whenever it can be seen, 
 - **In battlegrounds it works from memory.** It can't see buffs other players cast there, so it may offer a buff to someone who already has it from another player.
 - **Friendly nameplates must be on to see strangers.** That is the only way an addon can see who is nearby outside your own party or raid.
 - **Buffing a stranger from the box changes your target for a moment.** Forever gives addons no other way to reach a player who isn't in your group, your target or under your cursor. With the default setting you're returned to your previous target. Party and raid members are buffed without touching your target.
-- **English client only for items.** Food, flasks, elixirs and poisons are recognised by English names and tooltip text.
+- **Items: English and Spanish clients.** Food, flasks, elixirs, poisons, conjured items and mistletoe are recognised by their names and tooltip text, in English or Spanish. Spells work in any language. The addon's own windows and messages are in English.
 - **An addon can't cast by itself.** Every cast comes from your own click, key press or wheel scroll.
 
 ## Troubleshooting

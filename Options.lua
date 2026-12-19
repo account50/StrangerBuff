@@ -2,7 +2,7 @@
 -- the addon compartment, or Esc > Options > AddOns). Only uses basic templates.
 local ADDON, ns = ...
 
-local W, H = 500, 760
+local W, H = 500, 824
 local f = CreateFrame("Frame", "StrangerBuffOptions", UIParent)
 f:SetSize(W, H)
 f:SetPoint("CENTER")
@@ -389,6 +389,8 @@ local function BuildBuffList()
         tip = "An item in your bags that you give to other players (not yourself). Clicking a player uses one on them; after that they are left alone until it wears off. It is listed here while you carry it."
       elseif fam.itemID then
         tip = "An item in your bags. Clicking your [Me] row uses one. It is listed here while you carry it."
+      elseif fam.kind == "rez" then
+        tip = "Lists dead party and raid members (and a dead friendly target) in the box, out of combat, so you can click to resurrect them. Not offered if they released their spirit or someone is already resurrecting them."
       elseif fam.kind == "form" then
         tip = "Reminds you on your [Me] row when you are not in this stance or form. If you tick several, the first one in this list is used."
       elseif fam.kind == "pet" then
@@ -416,7 +418,7 @@ local function BuildBuffList()
       r.note = r.check:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
       r.note:SetPoint("LEFT", r.check.label, "RIGHT", 6, 0)
       local note = fam.excl and SET_LABEL[fam.excl] or (fam.itemID and "item") or (fam.kind == "conjure" and "keep in bags")
-        or (fam.self and "self") or nil
+        or (fam.kind == "rez" and "dead players") or (fam.self and "self") or nil
       r.note:SetText(note and ("(" .. note .. ")") or "")
       if fam.manaOnly then
         r.mana = Check(buffArea, "only mana users", 0, 0,
@@ -426,7 +428,7 @@ local function BuildBuffList()
         r.mana:SetSize(18, 18)
         r.mana.label:SetFontObject("GameFontHighlightSmall")
       end
-      if not fam.self then
+      if not fam.self and fam.kind ~= "rez" then
         -- A buff I can give to others: choose who it's for. Click to step through.
         local b = CreateFrame("Button", nil, buffArea, "UIPanelButtonTemplate")
         b:SetSize(76, 18)
@@ -495,8 +497,13 @@ Check(f, "Include myself", 230, y - 66,
   "List yourself, marked [Me], when you're missing one of your own buffs.")
 Stepper("Re-buff under % left", 14, y - 94, 0, 50, 5, "%d",
   function() return db().refreshPct end, function(v) db().refreshPct = v end)
+Check(f, "Cast group buffs", 14, y - 122,
+  function() return db().groupBuffs end, function(v) db().groupBuffs = v end,
+  "When enough of the players one group cast would cover need the buff, cast the group version instead: Prayer of Fortitude, Arcane Brilliance, Gift of the Wild, Greater Blessings. It uses a reagent; without one, or without the mana, you get the single buff. You're told in chat when a reagent runs low.")
+Stepper("Players needing it", 190, y - 122, 2, 5, 1, "%d",
+  function() return db().groupMin end, function(v) db().groupMin = v end)
 
-y = y - 128
+y = y - 156
 Heading("Casting", 14, y)
 Check(f, "Mouse wheel buffs the top player in range", 14, y - 18,
   function() return db().wheel end, function(v) db().wheel = v end,
@@ -524,7 +531,8 @@ Check(f, "Mouse wheel still zooms the camera while buffing", 14, y - 146,
 y = y - 182
 Heading("Box", 14, y)
 Check(f, "Show the box", 14, y - 18,
-  function() return not db().hidden end, function(v) db().hidden = not v end)
+  function() return not db().hidden end, function(v) ns.SetBoxHidden(not v, true) end,
+  "While the box is off, the minimap button stays visible so you can bring it back (right-click it). You can also type /sbuff show.")
 Check(f, "Lock position", 220, y - 18,
   function() return db().locked end, function(v) db().locked = v end)
 Check(f, "Hide when nobody needs buffs", 14, y - 42,
@@ -532,7 +540,8 @@ Check(f, "Hide when nobody needs buffs", 14, y - 42,
 Check(f, "Hide in cities and inns", 220, y - 42,
   function() return db().hideResting end, function(v) db().hideResting = v end)
 Check(f, "Minimap button", 14, y - 66,
-  function() return not db().minimapHide end, function(v) db().minimapHide = not v end)
+  function() return not db().minimapHide end, function(v) db().minimapHide = not v end,
+  "Left-click opens these options, right-click shows or hides the box. It stays visible while the box is turned off. Without it, type /sbuff to open options.")
 Stepper("Max rows", 14, y - 94, 1, 20, 1, "%d",
   function() return db().maxRows end, function(v) db().maxRows = v end)
 Stepper("Scale", 14, y - 120, 0.5, 2.0, 0.05, "%.2f",
@@ -544,6 +553,14 @@ keys:SetPoint("BOTTOMLEFT", 14, 40)
 keys:SetWidth(W - 28)
 keys:SetJustifyH("LEFT")
 keys:SetText("Key bindings for \"Buff my target\" and \"Buff the next nearby player\": Esc > Options > Keybindings > AddOns > StrangerBuff.")
+
+local stats = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+stats:SetPoint("BOTTOMLEFT", 14, 72)
+stats:SetWidth(W - 28)
+stats:SetJustifyH("LEFT")
+widgets[#widgets + 1] = { refresh = function()
+  stats:SetText(ns.StatsLines and table.concat(ns.StatsLines(), "\n") or "")
+end }
 
 local diag = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
 diag:SetSize(120, 22)
@@ -580,6 +597,29 @@ function ns.ApplySettings()
   if ns.UpdateMinimap then ns.UpdateMinimap() end
   ns.state.skipUntil = {}
   ns.MarkDirty()
+end
+
+-- Turn the box on or off, and say how to get it back.
+-- quiet: the change apply is left to the caller (options checkboxes apply it).
+function ns.SetBoxHidden(hidden, quiet)
+  ns.db.hidden = hidden and true or false
+  if hidden then
+    ns.Print("box hidden. Right-click the StrangerBuff minimap button or type /sbuff show to bring it back.")
+  end
+  if not quiet then ns.ApplySettings() end
+end
+
+-- Bring everything back: the box, the minimap button, the box's default place.
+function ns.ShowEverything()
+  ns.db.hidden, ns.db.minimapHide = false, false
+  if not InCombatLockdown() then
+    ns.db.point = nil
+    ns.box:ClearAllPoints()
+    ns.box:SetPoint("CENTER", UIParent, "CENTER", 300, 100)
+  end
+  ns.ApplySettings()
+  if f:IsShown() then for _, w in ipairs(widgets) do if w.refresh then w.refresh() end end end
+  ns.Print("box and minimap button shown, box moved back to the middle of the screen.")
 end
 
 function ns.ToggleOptions()

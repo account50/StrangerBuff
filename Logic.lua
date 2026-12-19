@@ -29,6 +29,7 @@ local state = {
   hidingSince = nil,-- when that started
   memo = {},        -- [key .. ":" .. famKey] = { mine =, exp = }: buffs I cast or saw (see "Memory")
   fails = {},       -- [key .. ":" .. famKey] = failed casts in a row while buffs are hidden
+  rezzed = {},       -- [key] = time until which they are waiting on my resurrection
   inCombat = false,
   list = {},
   status = "",
@@ -120,8 +121,10 @@ local function Ineligible(unit)
     if IsTrue(UnitIsDeadOrGhost, unit) then return "dead" end
     return nil
   end
-  if not IsTrue(UnitCanAssist, "player", unit) then return "not friendly" end
+  -- Dead first: the game may not count a dead ally as someone I can assist,
+  -- and "dead" is what offers them a resurrection (ns.RezInfo checks friendliness).
   if IsTrue(UnitIsDeadOrGhost, unit) then return "dead" end
+  if not IsTrue(UnitCanAssist, "player", unit) then return "not friendly" end
   local conn = Call(UnitIsConnected, unit)
   if conn == false then return "offline" end
   -- Only when I know I'm not flagged. If the game won't say (it can hide my own
@@ -650,6 +653,8 @@ function ns.Evaluate(unit)
   for _, fam in ipairs(ns.known or {}) do
     if fam.blessing then
       -- handled together below
+    elseif fam.kind == "rez" then
+      -- not a buff: dead players are offered it through ns.RezInfo
     elseif fam.excl then
       if not setsDone[fam.excl] then
         setsDone[fam.excl] = true
@@ -763,6 +768,186 @@ local function OnCooldown(spell)
 end
 
 -------------------------------------------------------------------------------
+-- Group versions. When enough of the players one group cast would cover need
+-- the buff, cast that instead. Prayer of Fortitude, Arcane Brilliance, Gift of
+-- the Wild and the like cover the target's party (their subgroup in a raid). A
+-- Greater Blessing covers everyone of the target's class in my party or raid.
+-- Falls back to the single buff when I have no reagent or can't afford it.
+-------------------------------------------------------------------------------
+local function InRaid()
+  if type(IsInRaid) == "function" then return IsTrue(IsInRaid) end
+  return IsTrue(UnitExists, "raid1")
+end
+
+local function RaidSubgroup(i)
+  local ok, _, _, sub = pcall(GetRaidRosterInfo, i)
+  if ok and not IsSecret(sub) and type(sub) == "number" then return sub end
+  return nil
+end
+
+local function UnitClassFile(unit)
+  local ok, _, class = pcall(UnitClass, unit)
+  if ok and not IsSecret(class) and type(class) == "string" then return class end
+  return nil
+end
+
+-- Unit tokens a group cast on `unit` would cover (unit included), or nil when
+-- they aren't in my group.
+local function Covered(fam, unit, key)
+  if not IsTrue(UnitIsUnit, unit, "player") and not GroupRelation(unit, key) then return nil end
+  local pool = {}
+  if InRaid() then
+    for i = 1, 40 do
+      local u = "raid" .. i
+      if IsTrue(UnitExists, u) then pool[#pool + 1] = { unit = u, index = i } end
+    end
+  else
+    pool[1] = { unit = "player" }
+    for i = 1, 4 do
+      if IsTrue(UnitExists, "party" .. i) then pool[#pool + 1] = { unit = "party" .. i } end
+    end
+  end
+  local out = {}
+  if fam.blessing then
+    local class = UnitClassFile(unit)
+    if not class then return nil end
+    for _, p in ipairs(pool) do
+      if UnitClassFile(p.unit) == class then out[#out + 1] = p.unit end
+    end
+  elseif InRaid() then
+    local sub
+    for _, p in ipairs(pool) do
+      if IsTrue(UnitIsUnit, p.unit, unit) then sub = RaidSubgroup(p.index) break end
+    end
+    if not sub then return nil end
+    for _, p in ipairs(pool) do
+      if RaidSubgroup(p.index) == sub then out[#out + 1] = p.unit end
+    end
+  else
+    for _, p in ipairs(pool) do out[#out + 1] = p.unit end
+  end
+  return out
+end
+
+-- m: the buff about to be cast on unit. Returns { spell =, keys =, count = } or nil.
+function ns.GroupPlan(m, unit, key)
+  local fam = m.fam
+  local min = ns.db.groupMin or 3
+  if not ns.db.groupBuffs or min < 1 then return nil end
+  if m.item or m.macro or m.rez or not fam.groupTop or not m.spell then return nil end
+  local spell = fam.groupTop
+  local reagent = ns.ReagentFor(fam, spell)
+  if reagent and ns.BagCount(reagent) == 0 then return nil end
+  if C_Spell and C_Spell.IsSpellUsable then
+    local ok, usable, noMana = pcall(C_Spell.IsSpellUsable, spell)
+    -- Not usable, and not for lack of mana: a reagent or something else I can't see.
+    if ok and not IsSecret(usable) and not IsSecret(noMana) and usable == false and not noMana then return nil end
+  end
+  if not CanAfford(spell) then return nil end
+  local units = Covered(fam, unit, key)
+  if not units then return nil end
+  local keys, seen = {}, {}
+  for _, u in ipairs(units) do
+    local lvl = Call(UnitLevel, u)
+    local levelOK = type(lvl) ~= "number" or lvl <= 0 or (fam.groupLevel or 1) - 10 <= lvl
+    if levelOK and IsTrue(UnitIsVisible, u) and ns.InRange(spell, u) then
+      local info = ns.Evaluate(u)
+      if info and not seen[info.key] then
+        for _, mm in ipairs(info.missing) do
+          if mm.fam == fam then
+            seen[info.key] = true
+            keys[#keys + 1] = info.key
+            break
+          end
+        end
+      end
+    end
+  end
+  if #keys < min then return nil end
+  return { spell = spell, keys = keys, count = #keys }
+end
+
+-------------------------------------------------------------------------------
+-- Resurrection: a dead friendly player whose body is still there (not
+-- released), out of combat, with no resurrection already on its way.
+-------------------------------------------------------------------------------
+local function RezFamily()
+  for _, fam in ipairs(ns.known or {}) do
+    if fam.kind == "rez" and ns.IsEnabled(fam) then return fam end
+  end
+  return nil
+end
+
+function ns.RezInfo(unit)
+  if state.inCombat or InCombatLockdown() then return nil end
+  local fam = RezFamily()
+  if not fam or not fam.top then return nil end
+  if not IsTrue(UnitExists, unit) or not IsTrue(UnitIsPlayer, unit) then return nil end
+  if IsTrue(UnitIsUnit, unit, "player") then return nil end
+  if not IsTrue(UnitIsDeadOrGhost, unit) or IsTrue(UnitIsGhost, unit) then return nil end
+  if not (IsTrue(UnitIsFriend, "player", unit) or GroupRelation(unit, UnitKey(unit))) then return nil end
+  if Call(UnitIsConnected, unit) == false then return nil end
+  if IsTrue(UnitHasIncomingResurrection, unit) then return nil end
+  local key = UnitKey(unit)
+  if not key or (state.rezzed[key] or 0) > GetTime() then return nil end
+  return { key = key, missing = { { fam = fam, spell = fam.top, rez = true } } }
+end
+
+-------------------------------------------------------------------------------
+-- Counting: players buffed (and how many were strangers) and resurrections,
+-- this session and all-time (all-time is saved per character).
+-------------------------------------------------------------------------------
+local session = { buffs = 0, strangers = 0, rez = 0 }
+ns.session = session
+function ns.CountStat(what, n)
+  if not n or n <= 0 then return end
+  session[what] = (session[what] or 0) + n
+  ns.db.stats = ns.db.stats or {}
+  ns.db.stats[what] = (ns.db.stats[what] or 0) + n
+end
+function ns.StatsLines()
+  local t = ns.db.stats or {}
+  return {
+    ("This session: %d buffed (%d strangers), %d resurrected"):format(session.buffs, session.strangers, session.rez),
+    ("All-time: %d buffed (%d strangers), %d resurrected"):format(t.buffs or 0, t.strangers or 0, t.rez or 0),
+  }
+end
+
+-------------------------------------------------------------------------------
+-- Reagents for group buffs: say when they run low, and when they run out
+-- (group buffs then fall back to single ones, see ns.GroupPlan).
+-------------------------------------------------------------------------------
+local REAGENT_LOW = 5
+local reagentSeen = {} -- [itemID] = count at the last look
+function ns.Reagents()
+  local out, seen = {}, {}
+  if not ns.db.groupBuffs then return out end
+  for _, fam in ipairs(ns.known or {}) do
+    if fam.groupTop and (ns.IsEnabled(fam) or fam.blessing) then
+      local r = ns.ReagentFor(fam, fam.groupTop)
+      if r and not seen[r] then
+        seen[r] = true
+        out[#out + 1] = { id = r, count = ns.BagCount(r), name = ns.ItemName(r) or ("item " .. r), fam = fam }
+      end
+    end
+  end
+  return out
+end
+function ns.CheckReagents()
+  for _, r in ipairs(ns.Reagents()) do
+    local prev = reagentSeen[r.id]
+    reagentSeen[r.id] = r.count
+    if prev and r.count < prev then
+      if r.count == 0 then
+        ns.Print("out of " .. r.name .. ". Casting single buffs instead of " .. (ns.FamilyGroupName(r.fam) or "group buffs") .. ".")
+      elseif r.count <= REAGENT_LOW then
+        ns.Print(r.name .. ": only " .. r.count .. " left.")
+      end
+    end
+  end
+end
+
+-------------------------------------------------------------------------------
 -- Building the list
 -------------------------------------------------------------------------------
 -- Find a unit token for a remembered player. Order matters on Forever: actions
@@ -795,6 +980,7 @@ function ns.BuildList()
 
   local function consider(unit, isTarget, isSelf)
     local info, why = ns.Evaluate(unit)
+    if why == "dead" then info = ns.RezInfo(unit) end
     if why == "unreadable" then unreadable = unreadable + 1 end
     if not info then return end
     considered[info.key] = true
@@ -833,8 +1019,12 @@ function ns.BuildList()
   for _, e in ipairs(Roster().units) do
     local u = e.unit
     if IsTrue(UnitExists, u) and IsTrue(UnitIsDeadOrGhost, u) then
-      -- Died somewhere out of sight: their buffs are gone.
+      -- Dead: their buffs are gone. Close enough to see: maybe resurrect them.
       Forget(UnitKey(u)) Forget(NameKey(u))
+      if IsTrue(UnitIsVisible, u) then
+        local k, nk = UnitKey(u), NameKey(u)
+        if not ((k and considered[k]) or (nk and considered[nk])) then consider(u, false) end
+      end
     elseif IsTrue(UnitExists, u) and IsTrue(UnitIsVisible, u) then
       local k, nk = UnitKey(u), NameKey(u)
       if not ((k and considered[k]) or (nk and considered[nk])) then consider(u, false) end
@@ -964,6 +1154,7 @@ end
 
 -- "/cast" needs a spell name; add the rank only when we deliberately downrank.
 local function CastName(fam, spell)
+  if spell ~= nil and spell == fam.groupTop then return ns.FamilyGroupName(fam) or ns.FamilyName(fam) end
   local name = ns.FamilyName(fam)
   local top = fam.known and fam.known[#fam.known].id
   if spell ~= top and C_Spell and C_Spell.GetSpellSubtext then
@@ -974,6 +1165,7 @@ local function CastName(fam, spell)
 end
 
 local function TargetMacro(unit, fam, spell, restore, item)
+  local alive = fam.kind == "rez" and "dead" or "nodead"
   local first, last = NameParts(unit)
   if not first then return nil end
   -- /cleartarget first: if every form fails there is no target, so the cast line
@@ -987,8 +1179,8 @@ local function TargetMacro(unit, fam, spell, restore, item)
     lines[#lines + 1] = "/targetexact " .. first
   end
   lines[#lines + 1] = "/target [noexists] " .. first
-  local cast = item and ("/use [@target,help,nodead] item:" .. item)
-    or ("/cast [@target,help,nodead] " .. CastName(fam, spell))
+  local cast = item and ("/use [@target,help," .. alive .. "] item:" .. item)
+    or ("/cast [@target,help," .. alive .. "] " .. CastName(fam, spell))
   -- Go back to whoever I had selected. /cleartarget (above) parks them as the
   -- "last target"; this returns to them once the cast has been sent.
   if restore then cast = cast .. "\n/targetlasttarget" end
@@ -1047,12 +1239,19 @@ local function Prepare(btn, unit, sfx, reachable)
     return false
   end
   local info, why = ns.Evaluate(unit)
+  if why == "dead" then info = ns.RezInfo(unit) end
   if not info or #info.missing == 0 then
     LogPrep(btn, "nothing to cast on unit=" .. unit .. " (" .. (why or "has everything") .. ")")
     return false
   end
   local m = info.missing[1]
   local name = UnitShortName(unit)
+  -- Enough of the players it would cover need it: cast the group version.
+  local plan = ns.GroupPlan(m, unit, info.key)
+  if plan then
+    m = { fam = m.fam, spell = plan.spell, group = plan }
+    LogPrep(btn, ("group cast %s on %s: %d need it"):format(CastName(m.fam, m.spell), name, plan.count))
+  end
 
   if unit ~= "target" and unit ~= "mouseover" and unit ~= "player" and not GroupDirect(unit) then
     -- A nameplate token: the client ignores actions aimed at it, so select the
@@ -1080,7 +1279,7 @@ local function Prepare(btn, unit, sfx, reachable)
     state.oom = false
     btn:SetAttribute("type" .. sfx, "macro")
     btn:SetAttribute("macrotext" .. sfx, text)
-    state.attempt = { key = info.key, fam = m.fam, t = GetTime(), name = name }
+    state.attempt = { key = info.key, fam = m.fam, t = GetTime(), name = name, covered = m.group and m.group.keys }
     LogPrep(btn, "target " .. name .. " by name, then cast: " .. text:gsub("\n", " | "))
     WatchReach(info.key, name)
     return true
@@ -1102,7 +1301,7 @@ local function Prepare(btn, unit, sfx, reachable)
     btn:SetAttribute("type" .. sfx, "item")
     btn:SetAttribute("item" .. sfx, "item:" .. m.item)
     btn:SetAttribute("unit" .. sfx, unit)
-    state.attempt = { key = info.key, fam = m.fam, t = GetTime(), name = name }
+    state.attempt = { key = info.key, fam = m.fam, t = GetTime(), name = name, covered = m.group and m.group.keys }
     LogPrep(btn, ("use %s on %s via unit=%s"):format(ns.FamilyName(m.fam), name, unit))
     if IsGroupToken(unit) then WatchGroup(info.key, name) end
     return true
@@ -1113,7 +1312,7 @@ local function Prepare(btn, unit, sfx, reachable)
   btn:SetAttribute("type" .. sfx, "spell")
   btn:SetAttribute("spell" .. sfx, m.spell)
   btn:SetAttribute("unit" .. sfx, unit)
-  state.attempt = { key = info.key, fam = m.fam, t = GetTime(), name = name }
+  state.attempt = { key = info.key, fam = m.fam, t = GetTime(), name = name, covered = m.group and m.group.keys }
   LogPrep(btn, ("cast %s #%s on %s via unit=%s"):format(ns.FamilyName(m.fam), tostring(m.spell), name, unit))
   if IsGroupToken(unit) then WatchGroup(info.key, name) end
   return true
@@ -1309,27 +1508,49 @@ ns.On("UNIT_SPELLCAST_SUCCEEDED", function(_, unit, _, spellID)
     state.tracking = cast.key
     ns.MarkDirty()
   end
-  if not (IsAttemptSpell(a, spellID) and GetTime() - a.t < 10) then return end
+  -- Resurrection has a 10 second cast.
+  if not (IsAttemptSpell(a, spellID) and GetTime() - a.t < (a.fam.kind == "rez" and 20 or 10)) then return end
   local fam = a.fam
   if reach.pending and reach.pending.key == a.key then reach.pending.hit = true end
   GroupResponse()
-  state.justCast[a.key .. ":" .. fam.key] = GetTime() + CAST_GRACE
-  state.fails[a.key .. ":" .. fam.key] = nil
-  if not fam.weapon and not fam.kind and not fam.itemID then
-    if fam.blessing then
-      -- One of my blessings per player: this one replaced any other of mine.
-      for _, b in ipairs(ns.FAMILIES) do
-        local m = b.blessing and b ~= fam and state.memo[a.key .. ":" .. b.key]
-        if m and m.mine then ForgetBuff(a.key, b) end
-      end
-    end
-    RememberCast(a.key, fam, true)
-  elseif fam.gift then
-    local d = FamilyDuration(fam)
-    RememberCast(a.key, fam, true, d > 0 and d or GIFT_HOLD)
+  if fam.kind == "rez" then
+    -- They have a minute to accept: don't offer them again meanwhile.
+    state.rezzed[a.key] = GetTime() + 70
+    ns.CountStat("rez", 1)
+    ns.Log("resurrected " .. a.name .. " with " .. ns.FamilyName(fam))
+    state.attempt = nil
+    ns.MarkDirty()
+    return
   end
-  if fam.blessing then state.myBlessing[a.key] = fam.key end
-  ns.Log("buffed " .. a.name .. " with " .. ns.FamilyName(fam))
+  -- A group cast lands on everyone it covered.
+  local keys = a.covered or { a.key }
+  local myKey = UnitKey("player")
+  local others, strangers = 0, 0
+  for _, k in ipairs(keys) do
+    state.justCast[k .. ":" .. fam.key] = GetTime() + CAST_GRACE
+    state.fails[k .. ":" .. fam.key] = nil
+    if not fam.weapon and not fam.kind and not fam.itemID then
+      if fam.blessing then
+        -- One of my blessings per player: this one replaced any other of mine.
+        for _, b in ipairs(ns.FAMILIES) do
+          local m = b.blessing and b ~= fam and state.memo[k .. ":" .. b.key]
+          if m and m.mine then ForgetBuff(k, b) end
+        end
+      end
+      RememberCast(k, fam, true)
+    elseif fam.gift then
+      local d = FamilyDuration(fam)
+      RememberCast(k, fam, true, d > 0 and d or GIFT_HOLD)
+    end
+    if fam.blessing then state.myBlessing[k] = fam.key end
+    if k ~= myKey then
+      others = others + 1
+      if not Roster().byKey[k] then strangers = strangers + 1 end
+    end
+  end
+  ns.CountStat("buffs", others)
+  ns.CountStat("strangers", strangers)
+  ns.Log("buffed " .. a.name .. " with " .. ns.FamilyName(fam) .. (a.covered and (" (group cast, " .. #keys .. " players)") or ""))
   state.attempt = nil
   ns.MarkDirty()
 end)
@@ -1401,6 +1622,7 @@ local function Refresh()
     ns.bagsChanged = false
     ns.ScanBags()
     ns.RebuildKnown()
+    ns.CheckReagents()
   end
   state.hiddenUnit, state.snapped = nil, 0
   local list, status = ns.BuildList()
@@ -1539,6 +1761,7 @@ end)
 ns.OnInit(function()
   ns.ScanBags()
   ns.RebuildKnown()
+  ns.CheckReagents() -- the first look: remembers counts, says nothing
   state.inCombat = InCombatLockdown() and true or false
   dirty = true
 end)
