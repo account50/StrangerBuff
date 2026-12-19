@@ -30,6 +30,8 @@ local state = {
   memo = {},        -- [key .. ":" .. famKey] = { mine =, exp = }: buffs I cast or saw (see "Memory")
   fails = {},       -- [key .. ":" .. famKey] = failed casts in a row while buffs are hidden
   rezzed = {},       -- [key] = time until which they are waiting on my resurrection
+  groupFails = {},   -- [famKey] = failed group casts in a row
+  groupBlock = {},   -- [famKey] = time until which only the single buff is cast
   inCombat = false,
   list = {},
   status = "",
@@ -835,6 +837,8 @@ function ns.GroupPlan(m, unit, key)
   local min = ns.db.groupMin or 3
   if not ns.db.groupBuffs or min < 1 then return nil end
   if m.item or m.macro or m.rez or not fam.groupTop or not m.spell then return nil end
+  -- It failed recently (a reagent I don't know about, say): single buffs for a while.
+  if (state.groupBlock[fam.key] or 0) > GetTime() then return nil end
   local spell = fam.groupTop
   local reagent = ns.ReagentFor(fam, spell)
   if reagent and ns.BagCount(reagent) == 0 then return nil end
@@ -1523,6 +1527,7 @@ ns.On("UNIT_SPELLCAST_SUCCEEDED", function(_, unit, _, spellID)
     return
   end
   -- A group cast lands on everyone it covered.
+  if a.covered then state.groupFails[fam.key] = nil end
   local keys = a.covered or { a.key }
   local myKey = UnitKey("player")
   local others, strangers = 0, 0
@@ -1566,6 +1571,23 @@ end
 local BOUNCED = type(SPELL_FAILED_AURA_BOUNCED) == "string" and SPELL_FAILED_AURA_BOUNCED or nil
 local lastFail = nil -- the attempt that just failed: its reason can arrive as a second event
 
+-- A group cast failed. A missing reagent: use single buffs for a while right
+-- away. Anything else (line of sight, range): only after two in a row.
+local GROUP_BLOCK = 300
+local REAGENT_ERR = type(SPELL_FAILED_REAGENTS) == "string" and SPELL_FAILED_REAGENTS:gsub("%%s.*$", ""):gsub("[%s:]+$", "") or nil
+local function GroupFailed(fam, reason)
+  local k = fam.key
+  state.groupFails[k] = (state.groupFails[k] or 0) + 1
+  local reagent = REAGENT_ERR and REAGENT_ERR ~= "" and type(reason) == "string" and reason:find(REAGENT_ERR, 1, true) ~= nil
+  if reagent or state.groupFails[k] >= 2 then
+    state.groupFails[k] = nil
+    state.groupBlock[k] = GetTime() + GROUP_BLOCK
+    local g = ns.FamilyGroupName(fam) or "the group buff"
+    ns.Log(g .. " failed (" .. ns.S(reason) .. "); single buffs for " .. GROUP_BLOCK .. "s")
+    ns.Print(g .. " couldn't be cast" .. (reagent and " (missing reagent)" or "") .. ". Using single buffs for 5 minutes.")
+  end
+end
+
 local function Failed(reason)
   if state.attempt then GroupResponse() end -- a refusal is still an answer
   local plain = type(reason) == "string" and not IsSecret(reason)
@@ -1582,6 +1604,7 @@ local function Failed(reason)
   local a = state.attempt
   if not a or GetTime() - a.t > 2 then return end
   if plain and NOT_A_FAILURE[reason] then return end
+  if a.covered then GroupFailed(a.fam, plain and reason or nil) end
   state.skipUntil[a.key] = GetTime() + SKIP_AFTER_FAIL
   ns.Log("failed on " .. a.name .. ": " .. ns.S(reason) .. " (skipping " .. SKIP_AFTER_FAIL .. "s)")
   if state.hiding and not bounced then

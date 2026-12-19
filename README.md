@@ -129,6 +129,7 @@ When enough of the players one group cast would cover need the same buff, the ad
 - It's on by default and kicks in when **3** players need the buff. Both are in options under "Who to buff" (2 to 5 players).
 - Only players in range, close enough to see, and high enough level for that rank are counted.
 - No reagent, or not enough mana for the group version: you get the single buff instead.
+- If a group cast fails because of a missing reagent, you get single buffs for 5 minutes, then it tries the group version again. Any other failure (line of sight, range) does the same after two in a row.
 - You're told in chat when a reagent drops to 5 or fewer, and when it runs out. Hover the box's title to see how many you carry.
 
 The reagents listed are the Classic ones. If Forever uses different ones, the addon still falls back to the single buff whenever the game says the group version can't be cast.
