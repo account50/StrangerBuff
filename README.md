@@ -155,7 +155,7 @@ Two options, both off by default:
 
 ### Buff counter
 
-The addon counts the players you buff (and how many of them were strangers) and the people you resurrect, for this session and all-time. All-time counts are kept per character. The bottom of the box always shows your buffs this session and lifetime (**Show buff counter** in options turns that line off). For the full counts, hover the box's title, look at the bottom of the options window, or type `/sbuff stats`.
+The addon counts the players you buff (and how many of them were strangers) and the people you resurrect, for this session, all-time on this character, and all-time across all your characters. The bottom of the box shows all three buff counts, for example "Buffs: 12 session, 340 char, 1204 all" (**Show buff counter** in options turns that line off). For the full counts, hover the box's title, look at the bottom of the options window, or type `/sbuff stats`. A character is added to the total, with everything it has counted so far, the first time you log in on it with version 1.8.0 or later.
 
 ### Paladins: blessings by class
 

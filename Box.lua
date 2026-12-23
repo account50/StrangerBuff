@@ -4,7 +4,7 @@
 local ADDON, ns = ...
 
 local POOL = 20
-local WIDTH, HEADER_H, ROW_H, STATUS_H, COUNTER_H = 230, 22, 20, 18, 16
+local WIDTH, HEADER_H, ROW_H, STATUS_H, COUNTER_H = 250, 22, 20, 18, 16
 local MAX_ICONS = 6
 
 local box = CreateFrame("Frame", "StrangerBuffBox", UIParent)
@@ -94,7 +94,8 @@ ns.boxCounter = counter
 local function CounterHeight()
   if not ns.db.showCounter then counter:Hide() return 0 end
   local s, t = ns.session or {}, ns.db.stats or {}
-  counter:SetText(("Buffs: |cffffffff%d|r session, |cffffffff%d|r lifetime"):format(s.buffs or 0, t.buffs or 0))
+  counter:SetText(("Buffs: |cffffffff%d|r session, |cffffffff%d|r char, |cffffffff%d|r all"):format(
+    s.buffs or 0, t.buffs or 0, ns.AccountStats().buffs))
   counter:Show()
   return COUNTER_H
 end

@@ -2,7 +2,7 @@
 -- the addon compartment, or Esc > Options > AddOns). Only uses basic templates.
 local ADDON, ns = ...
 
-local W, H = 500, 848
+local W, H = 500, 860
 local f = CreateFrame("Frame", "StrangerBuffOptions", UIParent)
 f:SetSize(W, H)
 f:SetPoint("CENTER")
@@ -550,7 +550,7 @@ Check(f, "Minimap button", 14, y - 66,
   "Left-click opens these options, right-click shows or hides the box. It stays visible while the box is turned off. Without it, type /sbuff to open options.")
 Check(f, "Show buff counter", 220, y - 66,
   function() return db().showCounter end, function(v) db().showCounter = v end,
-  "A line at the bottom of the box with how many players you've buffed, this session and in this character's lifetime.")
+  "A line at the bottom of the box with how many players you've buffed: this session, all-time on this character, and all-time on all your characters.")
 Stepper("Max rows", 14, y - 94, 1, 20, 1, "%d",
   function() return db().maxRows end, function(v) db().maxRows = v end)
 Stepper("Scale", 14, y - 120, 0.5, 2.0, 0.05, "%.2f",

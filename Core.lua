@@ -87,7 +87,7 @@ ns.DEFAULTS = {
   hidden = false,
   hideWhenEmpty = false,
   hideResting = false,
-  showCounter = true,    -- buffs this session and lifetime, at the bottom of the box
+  showCounter = true,    -- buff counts at the bottom of the box: session, character, all characters
   maxRows = 10,
   scale = 1.0,
   wheel = true,          -- wheel anywhere buffs the top player in range
@@ -156,6 +156,8 @@ ns.On("ADDON_LOADED", function(_, name)
   if name ~= ADDON then return end
   StrangerBuffCharDB = StrangerBuffCharDB or {}
   StrangerBuffDiag = StrangerBuffDiag or {}
+  StrangerBuffAccountDB = StrangerBuffAccountDB or {} -- shared by all my characters
+  StrangerBuffAccountDB.chars = StrangerBuffAccountDB.chars or {} -- [character GUID] = copy of its all-time counts
   StrangerBuffCharDB.clickMethod = nil  -- removed settings: a click on a name always buffs directly
   StrangerBuffCharDB.clickTargets = nil
   merge(StrangerBuffCharDB, ns.DEFAULTS)
@@ -168,6 +170,7 @@ ns.On("ADDON_LOADED", function(_, name)
   StrangerBuffCharDB.selfOnly = nil
   ns.db = StrangerBuffCharDB
   ns.diag = StrangerBuffDiag
+  ns.account = StrangerBuffAccountDB
 end)
 
 ns.On("PLAYER_LOGIN", function()

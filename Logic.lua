@@ -899,7 +899,10 @@ end
 
 -------------------------------------------------------------------------------
 -- Counting: players buffed (and how many were strangers) and resurrections,
--- this session and all-time (all-time is saved per character).
+-- this session, all-time on this character, and all-time on all characters.
+-- The game only loads the current character's own counts, so each character
+-- keeps a copy of its counts in the account-wide settings, and the total is
+-- the sum of those copies. A character joins the total when it logs in.
 -------------------------------------------------------------------------------
 local session = { buffs = 0, strangers = 0, rez = 0 }
 ns.session = session
@@ -908,12 +911,28 @@ function ns.CountStat(what, n)
   session[what] = (session[what] or 0) + n
   ns.db.stats = ns.db.stats or {}
   ns.db.stats[what] = (ns.db.stats[what] or 0) + n
+  ns.ShareStats()
 end
+function ns.ShareStats()
+  local me, t = UnitKey("player"), ns.db.stats or {}
+  if not me then return end
+  ns.account.chars[me] = { buffs = t.buffs or 0, strangers = t.strangers or 0, rez = t.rez or 0 }
+end
+function ns.AccountStats()
+  ns.ShareStats()
+  local sum = { buffs = 0, strangers = 0, rez = 0 }
+  for _, c in pairs(ns.account.chars) do
+    for k in pairs(sum) do sum[k] = sum[k] + (tonumber(c[k]) or 0) end
+  end
+  return sum
+end
+ns.OnInit(ns.ShareStats)
 function ns.StatsLines()
-  local t = ns.db.stats or {}
+  local t, a = ns.db.stats or {}, ns.AccountStats()
   return {
     ("This session: %d buffed (%d strangers), %d resurrected"):format(session.buffs, session.strangers, session.rez),
-    ("All-time: %d buffed (%d strangers), %d resurrected"):format(t.buffs or 0, t.strangers or 0, t.rez or 0),
+    ("This character: %d buffed (%d strangers), %d resurrected"):format(t.buffs or 0, t.strangers or 0, t.rez or 0),
+    ("All characters: %d buffed (%d strangers), %d resurrected"):format(a.buffs, a.strangers, a.rez),
   }
 end
 
