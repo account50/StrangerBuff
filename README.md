@@ -138,6 +138,16 @@ The reagents listed are the Classic ones. If Forever uses different ones, the ad
 
 Out of combat, dead party and raid members who are close by show up in the box, along with a dead friendly target. Click to resurrect them with Resurrection, Redemption or Ancestral Spirit (on by default) or Rebirth (off by default, since it has a long cooldown). Anyone who released their spirit, or who is already being resurrected, isn't offered. After you resurrect someone they're left alone for a minute while they decide. Each one can be turned off in the options buff list.
 
+### Thank whoever buffs you
+
+Tick **Thank whoever buffs me** in options (off by default) and the addon sends a `/thank` to any player who gives you a buff.
+
+- One thanks per player per minute, so three buffs in a row get a single thanks.
+- Only buffs that last a minute or more count. Heals over time, short shields and auras without a timer don't.
+- Nothing is sent in combat, or while you're eating or drinking. If that ends within a minute, the thanks goes out then. Buffs you receive during combat aren't thanked, because the game hides them.
+- Someone renewing a buff you already have may not be thanked, because the game doesn't always report it as a new buff.
+- The game has to say who cast it. It does for your party and raid, your target, the player under your cursor and anyone with a nameplate. If it doesn't, nobody is thanked.
+
 ### Buff counter
 
 The addon counts the players you buff (and how many of them were strangers) and the people you resurrect, for this session and all-time. All-time counts are kept per character. You can see them in three places: hover the box's title, look at the bottom of the options window, or type `/sbuff stats`.

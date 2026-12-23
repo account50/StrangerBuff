@@ -497,6 +497,9 @@ Check(f, "Include myself", 230, y - 66,
   "List yourself, marked [Me], when you're missing one of your own buffs.")
 Stepper("Re-buff under % left", 14, y - 94, 0, 50, 5, "%d",
   function() return db().refreshPct end, function(v) db().refreshPct = v end)
+Check(f, "Thank whoever buffs me", 290, y - 94,
+  function() return db().thanks end, function(v) db().thanks = v end,
+  "Sends a /thank to a player who gives you a buff lasting a minute or more. At most once a minute per player, and never in combat. Strangers need a nameplate, or to be your target or under your cursor, so the game can say who buffed you.")
 Check(f, "Cast group buffs", 14, y - 122,
   function() return db().groupBuffs end, function(v) db().groupBuffs = v end,
   "When enough of the players one group cast would cover need the buff, cast the group version instead: Prayer of Fortitude, Arcane Brilliance, Gift of the Wild, Greater Blessings. It uses a reagent; without one, or without the mana, you get the single buff. You're told in chat when a reagent runs low.")

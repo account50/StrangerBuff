@@ -97,6 +97,8 @@ ns.DEFAULTS = {
   minimapAngle = 200,
   minimapHide = false,
   point = nil,           -- { point, relPoint, x, y }
+  thanks = false,        -- /thank players who buff me
+  thankForm = nil,       -- which spelling of a name the emote accepts, once known (Thanks.lua)
   groupBuffs = true,     -- cast the group version when enough players it covers need the buff
   groupMin = 3,          -- ...this many
   stats = { buffs = 0, strangers = 0, rez = 0 }, -- all-time counts (per character)
