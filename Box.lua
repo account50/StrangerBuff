@@ -4,7 +4,7 @@
 local ADDON, ns = ...
 
 local POOL = 20
-local WIDTH, HEADER_H, ROW_H, STATUS_H = 230, 22, 20, 18
+local WIDTH, HEADER_H, ROW_H, STATUS_H, COUNTER_H = 230, 22, 20, 18, 16
 local MAX_ICONS = 6
 
 local box = CreateFrame("Frame", "StrangerBuffBox", UIParent)
@@ -82,6 +82,22 @@ local status = box:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
 status:SetPoint("TOPLEFT", header, "BOTTOMLEFT", 6, -3)
 status:SetPoint("RIGHT", -6, 0)
 status:SetJustifyH("LEFT")
+
+-- Bottom line: how many players I've buffed (option, on by default).
+local counter = box:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+counter:SetPoint("BOTTOMLEFT", 6, 4)
+counter:SetPoint("RIGHT", -6, 0)
+counter:SetJustifyH("LEFT")
+ns.boxCounter = counter
+
+-- Updates the line and returns the height it needs.
+local function CounterHeight()
+  if not ns.db.showCounter then counter:Hide() return 0 end
+  local s, t = ns.session or {}, ns.db.stats or {}
+  counter:SetText(("Buffs: |cffffffff%d|r session, |cffffffff%d|r lifetime"):format(s.buffs or 0, t.buffs or 0))
+  counter:Show()
+  return COUNTER_H
+end
 
 -------------------------------------------------------------------------------
 -- Row pool
@@ -239,12 +255,12 @@ function ns.RenderBox(list, statusText)
   if n > 0 then
     status:Hide()
     count:SetText("(" .. active .. ")")
-    box:SetHeight(HEADER_H + n * ROW_H + 4)
+    box:SetHeight(HEADER_H + n * ROW_H + 4 + CounterHeight())
   else
     status:SetText(statusText or "")
     status:Show()
     count:SetText("")
-    box:SetHeight(HEADER_H + STATUS_H + 4)
+    box:SetHeight(HEADER_H + STATUS_H + 4 + CounterHeight())
   end
 
   local show = not db.hidden
@@ -275,7 +291,7 @@ function ns.EnterCombatBox()
   status:SetText("Paused in combat")
   status:Show()
   count:SetText("")
-  box:SetHeight(HEADER_H + STATUS_H + 4)
+  box:SetHeight(HEADER_H + STATUS_H + 4 + CounterHeight())
 end
 
 function ns.LeaveCombatBox() end

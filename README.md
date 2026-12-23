@@ -140,9 +140,14 @@ Out of combat, dead party and raid members who are close by show up in the box, 
 
 ### Thank whoever buffs you
 
-Tick **Thank whoever buffs me** in options (off by default) and the addon sends a `/thank` to any player who gives you a buff.
+Two options, both off by default:
 
-- One thanks per player per minute, so three buffs in a row get a single thanks.
+| Option | What it does |
+|---|---|
+| **Thank whoever buffs me** | Sends the player a `/thank`, at most once a minute per player |
+| **Whisper thanks for the buff** | Whispers them, naming the buff: "Thank you for Arcane Intellect!" At most once every 10 minutes per player. |
+
+- Several buffs in a row get a single thanks, and the whisper names them all.
 - Only buffs that last a minute or more count. Heals over time, short shields and auras without a timer don't.
 - Nothing is sent in combat, or while you're eating or drinking. If that ends within a minute, the thanks goes out then. Buffs you receive during combat aren't thanked, because the game hides them.
 - Someone renewing a buff you already have may not be thanked, because the game doesn't always report it as a new buff.
@@ -150,7 +155,7 @@ Tick **Thank whoever buffs me** in options (off by default) and the addon sends 
 
 ### Buff counter
 
-The addon counts the players you buff (and how many of them were strangers) and the people you resurrect, for this session and all-time. All-time counts are kept per character. You can see them in three places: hover the box's title, look at the bottom of the options window, or type `/sbuff stats`.
+The addon counts the players you buff (and how many of them were strangers) and the people you resurrect, for this session and all-time. All-time counts are kept per character. The bottom of the box always shows your buffs this session and lifetime (**Show buff counter** in options turns that line off). For the full counts, hover the box's title, look at the bottom of the options window, or type `/sbuff stats`.
 
 ### Paladins: blessings by class
 

@@ -2,12 +2,12 @@
 -- the addon compartment, or Esc > Options > AddOns). Only uses basic templates.
 local ADDON, ns = ...
 
-local W, H = 500, 824
+local W, H = 500, 848
 local f = CreateFrame("Frame", "StrangerBuffOptions", UIParent)
 f:SetSize(W, H)
 f:SetPoint("CENTER")
 f:SetFrameStrata("DIALOG")
-f:SetScale(0.9) -- tall window: keep it on screen at any UI scale
+f:SetScale(0.88) -- tall window: keep it on screen at any UI scale
 f:SetClampedToScreen(true)
 f:EnableMouse(true)
 f:SetMovable(true)
@@ -505,8 +505,11 @@ Check(f, "Cast group buffs", 14, y - 122,
   "When enough of the players one group cast would cover need the buff, cast the group version instead: Prayer of Fortitude, Arcane Brilliance, Gift of the Wild, Greater Blessings. It uses a reagent; without one, or without the mana, you get the single buff. You're told in chat when a reagent runs low.")
 Stepper("Players needing it", 190, y - 122, 2, 5, 1, "%d",
   function() return db().groupMin end, function(v) db().groupMin = v end)
+Check(f, "Whisper thanks for the buff", 14, y - 146,
+  function() return db().thankWhisper end, function(v) db().thankWhisper = v end,
+  "Whispers a player who buffs you, naming the buff: \"Thank you for Arcane Intellect!\" At most once every 10 minutes per player, and never in combat.")
 
-y = y - 156
+y = y - 180
 Heading("Casting", 14, y)
 Check(f, "Mouse wheel buffs the top player in range", 14, y - 18,
   function() return db().wheel end, function(v) db().wheel = v end,
@@ -545,6 +548,9 @@ Check(f, "Hide in cities and inns", 220, y - 42,
 Check(f, "Minimap button", 14, y - 66,
   function() return not db().minimapHide end, function(v) db().minimapHide = not v end,
   "Left-click opens these options, right-click shows or hides the box. It stays visible while the box is turned off. Without it, type /sbuff to open options.")
+Check(f, "Show buff counter", 220, y - 66,
+  function() return db().showCounter end, function(v) db().showCounter = v end,
+  "A line at the bottom of the box with how many players you've buffed, this session and in this character's lifetime.")
 Stepper("Max rows", 14, y - 94, 1, 20, 1, "%d",
   function() return db().maxRows end, function(v) db().maxRows = v end)
 Stepper("Scale", 14, y - 120, 0.5, 2.0, 0.05, "%.2f",

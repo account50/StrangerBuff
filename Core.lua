@@ -87,6 +87,7 @@ ns.DEFAULTS = {
   hidden = false,
   hideWhenEmpty = false,
   hideResting = false,
+  showCounter = true,    -- buffs this session and lifetime, at the bottom of the box
   maxRows = 10,
   scale = 1.0,
   wheel = true,          -- wheel anywhere buffs the top player in range
@@ -98,7 +99,9 @@ ns.DEFAULTS = {
   minimapHide = false,
   point = nil,           -- { point, relPoint, x, y }
   thanks = false,        -- /thank players who buff me
+  thankWhisper = false,  -- whisper them a thank-you naming the buff
   thankForm = nil,       -- which spelling of a name the emote accepts, once known (Thanks.lua)
+  whisperForm = nil,     -- the same for whispers
   groupBuffs = true,     -- cast the group version when enough players it covers need the buff
   groupMin = 3,          -- ...this many
   stats = { buffs = 0, strangers = 0, rez = 0 }, -- all-time counts (per character)
